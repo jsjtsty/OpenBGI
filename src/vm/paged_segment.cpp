@@ -19,13 +19,13 @@ void PagedSegment::Unmap::operator()(std::uint8_t* data) const noexcept {
 #ifdef _WIN32
     VirtualFree(data, 0, MEM_RELEASE);
 #else
-    munmap(data, kSize);
+    munmap(data, size);
 #endif
 }
 
 bool PagedSegment::read(Word off, std::size_t n, std::uint8_t* out) const {
     // Subtraction also rejects SIZE_MAX lengths without overflowing.
-    if (off > kSize || n > kSize - off) return false;
+    if (off > size_ || n > size_ - off) return false;
     if (!n) return true;
     if (data_) std::memcpy(out, data_.get() + off, n);
     else std::memset(out, 0, n);
@@ -33,14 +33,14 @@ bool PagedSegment::read(Word off, std::size_t n, std::uint8_t* out) const {
 }
 
 bool PagedSegment::write(Word off, std::size_t n, const std::uint8_t* in) {
-    if (off > kSize || n > kSize - off) return false;
+    if (off > size_ || n > size_ - off) return false;
     if (!n) return true;
     if (!data_) {
 #ifdef _WIN32
-        void* data = VirtualAlloc(nullptr, kSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        void* data = VirtualAlloc(nullptr, size_, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
         if (!data) throw std::bad_alloc();
 #else
-        void* data = mmap(nullptr, kSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        void* data = mmap(nullptr, size_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (data == MAP_FAILED) throw std::bad_alloc();
 #endif
         data_.reset(static_cast<std::uint8_t*>(data));
@@ -50,9 +50,9 @@ bool PagedSegment::write(Word off, std::size_t n, const std::uint8_t* in) {
 }
 
 void PagedSegment::zero(Word off, std::size_t n) {
-    if (!data_ || off >= kSize || !n) return;
-    n = std::min(n, kSize - off);
-    if (off == 0 && n == kSize) {
+    if (!data_ || off >= size_ || !n) return;
+    n = std::min(n, size_ - off);
+    if (off == 0 && n == size_) {
         clear();
         return;
     }
@@ -67,7 +67,7 @@ void PagedSegment::zero(Word off, std::size_t n) {
         return static_cast<std::size_t>(info.dwPageSize);
 #else
         const long size = sysconf(_SC_PAGESIZE);
-        return size > 0 ? static_cast<std::size_t>(size) : kSize;
+        return size > 0 ? static_cast<std::size_t>(size) : std::size_t{4096};
 #endif
     }();
     const std::size_t end = off + n;

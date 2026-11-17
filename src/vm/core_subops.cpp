@@ -27,7 +27,7 @@ void register_core_subops(SubopRegistry& r) {
             c.fail(off.error().code, "memory allocation of " + std::to_string(size) + " bytes failed");
             return 0;
         }
-        c.push(make_addr(Tag::Heap, *off));
+        c.push(kHeapBase + *off);
         return 0;
     });
     // (address) -> 1: frees an allocation; address 0 does nothing; anything else that is not a live block is an error
@@ -35,8 +35,8 @@ void register_core_subops(SubopRegistry& r) {
         const Word addr = c.pop();
         if (!c.ok()) return 0;
         if (addr != 0) {
-            const bool heap_addr = (addr >> kTagShift) == static_cast<Word>(Tag::Heap);
-            if (!heap_addr || !c.vm.allocator.release(c.vm.heap, addr & kOffsetMask)) {
+            const bool heap_addr = addr >= kHeapBase && addr < kHeapBase + kHeapSize;
+            if (!heap_addr || !c.vm.allocator.release(c.vm.heap, addr - kHeapBase)) {
                 c.fail(Errc::Range, "freeing an address that was not allocated");
                 return 0;
             }

@@ -101,6 +101,22 @@ TEST_CASE("unloaded program bytes remain callable until the space is reused") {
     CHECK(t.expr[t.depth - 1] == 7);
 }
 
+TEST_CASE("script heap allocations can extend beyond the first address segment") {
+    Fixture f;
+    Thread t;
+    Ctx c(f.vm, t);
+    auto first = f.vm.allocator.allocate(f.vm.heap, 16 * 1024 * 1024);
+    auto second = f.vm.allocator.allocate(f.vm.heap, 16 * 1024 * 1024);
+    auto third = f.vm.allocator.allocate(f.vm.heap, 59375268);
+    REQUIRE(first); REQUIRE(second); REQUIRE(third);
+    const Word addr = kHeapBase + *third;
+    c.write(addr + 40 * 1024 * 1024, 0x12345678, 4);
+    CHECK(c.ok());
+    CHECK(c.read(addr + 40 * 1024 * 1024, 4, false) == 0x12345678);
+    CHECK(f.vm.allocator.release(f.vm.heap, *third));
+    CHECK(c.read(addr + 40 * 1024 * 1024, 4, false) == 0);
+}
+
 TEST_CASE("vm segment demand-zero, bounds and mapping ownership") {
     constexpr Word size = Word{1} << kTagShift;
     PagedSegment segment;

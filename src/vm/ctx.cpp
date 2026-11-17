@@ -29,7 +29,7 @@ Result<Word> HeapAllocator::allocate(PagedSegment&, Word size) {
         if (start >= at + need) break;
         at = std::max<std::uint64_t>(at, std::uint64_t(start) + ((std::uint64_t(len ? len : 1) + 15) & ~std::uint64_t(15)));
     }
-    if (at + need > kOffsetMask) return fail(Errc::Range, "script heap exhausted");
+    if (at + need > kHeapSize) return fail(Errc::Range, "script heap exhausted");
     blocks_[static_cast<Word>(at)] = size;
     return static_cast<Word>(at);
 }
@@ -69,9 +69,10 @@ std::int64_t Ctx::read(Word addr, unsigned width, bool sign_extend) {
     if (!ok()) return 0;
     Word off = addr & kOffsetMask;
     bool good = false;
-    switch (static_cast<Tag>(addr >> kTagShift)) {
+    if (addr >= kHeapBase && addr < kHeapBase + kHeapSize) good = vm.heap.read(addr - kHeapBase, width, buf);
+    else switch (static_cast<Tag>(addr >> kTagShift)) {
     case Tag::Global: good = !vm.global_ready || vm.global.read(off, width, buf); break;
-    case Tag::Heap: good = vm.heap.read(off, width, buf); break;
+    case Tag::Heap: break;
     case Tag::Program:
         good = static_cast<std::uint64_t>(off) + width <= t.program.size();
         if (good) std::copy_n(t.program.data() + off, width, buf);
@@ -113,9 +114,10 @@ void Ctx::read_bytes(Word addr, std::size_t n, std::vector<std::uint8_t>& out) {
     if (!ok() || !n) return;
     Word off = addr & kOffsetMask;
     bool good = false;
-    switch (static_cast<Tag>(addr >> kTagShift)) {
+    if (addr >= kHeapBase && addr < kHeapBase + kHeapSize) good = vm.heap.read(addr - kHeapBase, n, out.data());
+    else switch (static_cast<Tag>(addr >> kTagShift)) {
     case Tag::Global: good = !vm.global_ready || vm.global.read(off, n, out.data()); break;
-    case Tag::Heap: good = vm.heap.read(off, n, out.data()); break;
+    case Tag::Heap: break;
     case Tag::Program:
         good = static_cast<std::uint64_t>(off) + n <= t.program.size();
         if (good) std::copy_n(t.program.data() + off, n, out.data());
@@ -141,9 +143,10 @@ void Ctx::write_bytes(Word addr, const std::uint8_t* data, std::size_t n) {
     if (!ok() || !n) return;
     Word off = addr & kOffsetMask;
     bool good = false;
-    switch (static_cast<Tag>(addr >> kTagShift)) {
+    if (addr >= kHeapBase && addr < kHeapBase + kHeapSize) good = vm.heap.write(addr - kHeapBase, n, data);
+    else switch (static_cast<Tag>(addr >> kTagShift)) {
     case Tag::Global: good = !vm.global_ready || vm.global.write(off, n, data); break;
-    case Tag::Heap: good = vm.heap.write(off, n, data); break;
+    case Tag::Heap: break;
     case Tag::Program:
         good = static_cast<std::uint64_t>(off) + n <= t.program.size();
         if (good) std::copy_n(data, n, t.program.data() + off);

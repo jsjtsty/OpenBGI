@@ -36,6 +36,7 @@ enum Rc : int { Continue = 0, NextThread = 1, StayThread = 2, SwitchThread = 3, 
 // created on first write; physical pages are supplied by the OS on demand.
 class PagedSegment {
   public:
+    explicit PagedSegment(std::size_t size = std::size_t{1} << kTagShift) : size_(size), data_(nullptr, Unmap{size}) {}
     bool read(Word off, std::size_t n, std::uint8_t* out) const;
     bool write(Word off, std::size_t n, const std::uint8_t* in);
     void clear() { data_.reset(); }
@@ -43,12 +44,16 @@ class PagedSegment {
     void zero(Word off, std::size_t n);
 
   private:
-    static constexpr std::size_t kSize = std::size_t{1} << kTagShift;
     struct Unmap {
+        std::size_t size;
         void operator()(std::uint8_t* data) const noexcept;
     };
+    std::size_t size_;
     std::unique_ptr<std::uint8_t, Unmap> data_;
 };
+
+constexpr Word kHeapBase = static_cast<Word>(Tag::Heap) << kTagShift;
+constexpr Word kHeapSize = (Word{16} << kTagShift) - kHeapBase;
 
 // Script-visible allocations (80:20 / 80:21) inside the heap segment. Addresses are opaque to scripts; blocks are
 // 16-byte aligned, first fit, and zeroed when freed so a reused block always reads as zero.
@@ -239,7 +244,7 @@ class Vm {
     // Safe point after a successful scheduler pass; releases dead threads and their service operations.
     void collect_dead();
 
-    PagedSegment global, heap;
+    PagedSegment global, heap{kHeapSize};
     HeapAllocator allocator;
     // Development aid: called after each sub-opcode with the thread, its id and the values it left on the expression
     // stack (top last, at most `pushes` of them).
