@@ -48,6 +48,25 @@ void put_string(Vm& vm, Word addr, const char* s) {
 
 } // namespace
 
+TEST_CASE("90:C4 identifies external image contents despite a misleading extension" * doctest::test_suite("gpu")) {
+    RendererOptions options; options.headless = true;
+    auto renderer = Renderer::create(options); REQUIRE(renderer);
+    auto display = Display::create(**renderer, 4, 4); REQUIRE(display);
+    GraphicsHost host{display->get(), nullptr}; SubopRegistry registry; register_graphics_subops(registry, host);
+    const auto path = std::filesystem::temp_directory_path() / "openbgi-external-test.png";
+    const unsigned char bmp[] = {0x42,0x4d,0x3a,0,0,0,0,0,0,0,0x36,0,0,0,0x28,0,0,0,1,0,0,0,1,0,0,0,1,0,0x18,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x33,0x22,0x11,0};
+    { std::ofstream out(path, std::ios::binary); out.write(reinterpret_cast<const char*>(bmp), sizeof bmp); }
+    MemProvider provider; provider.set(Asm().i32(0x200).i32(1).i32(0x100).i32(2).sub(0x90, 0xc4).raw({0x0a, 0x02}).ret());
+    Vm vm(provider, registry); put_string(vm, 0x100, path.string().c_str());
+    ThreadConfig cfg; cfg.stack_size = 1024;
+    auto thread = vm.spawn(cfg, "test", "external image"); REQUIRE(thread); REQUIRE(vm.run_frame(0));
+    std::uint8_t result[4]; REQUIRE(vm.global.read(0x200, sizeof result, result));
+    CHECK(load_u32le(result) == 0);
+    auto pixels = (*display)->read_slot(1); REQUIRE(pixels); REQUIRE(pixels->size() == 1);
+    CHECK(((*pixels)[0] & 0xffffffu) == 0x112233u);
+    std::filesystem::remove(path);
+}
+
 TEST_CASE("90:19 without a gray map crossfades rather than layering pictures" * doctest::test_suite("gpu")) {
     RendererOptions options; options.headless = true;
     auto renderer = Renderer::create(options); REQUIRE(renderer);

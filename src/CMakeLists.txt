@@ -106,6 +106,7 @@ obgi_target_defaults(obgi_video)
 
 add_library(obgi_bindings STATIC bindings/arc_image_source.cpp bindings/graphics_subops.cpp bindings/text_subops.cpp bindings/audio_subops.cpp bindings/movie_subops.cpp bindings/system_subops.cpp bindings/font_subops.cpp bindings/window_subops.cpp bindings/table_subops.cpp bindings/plane_subops.cpp bindings/panel.cpp bindings/message_subops.cpp bindings/knob_subops.cpp bindings/sequence_subops.cpp bindings/bitmap_effect_subops.cpp bindings/particle_subops.cpp)
 target_link_libraries(obgi_bindings PUBLIC obgi_resources obgi_programs obgi_vm obgi_vfs obgi_formats obgi_render obgi_text obgi_audio obgi_video)
+target_link_libraries(obgi_bindings PRIVATE SDL3::SDL3 FFmpeg::avformat FFmpeg::avcodec FFmpeg::avutil FFmpeg::swscale)
 obgi_target_defaults(obgi_bindings)
 
 add_library(obgi_services STATIC services/input.cpp services/message.cpp services/sequence.cpp)

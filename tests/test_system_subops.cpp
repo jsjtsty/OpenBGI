@@ -75,6 +75,15 @@ struct Rig {
 
 } // namespace
 
+TEST_CASE("file dialog without a video backend reports cancellation and clears output") {
+    Rig rig(false);
+    REQUIRE(rig.registry.find(0x8138));
+    CHECK(rig.registry.find(0x8138)->completion_pushes == 1);
+    rig.put(0x200, "stale");
+    REQUIRE(rig.run(Asm().i32(0x200).i32(1).i32(0).i32(0).i32(0).i32(0).i32(0).sub(0x81, 0x38).ret()));
+    CHECK(rig.mem(0x200, 1)[0] == 0);
+}
+
 TEST_CASE("text markup removal writes clean output including empty strings") {
     Rig rig(false);
     rig.put(0x100, "<b>hello</b> <3 <broken");

@@ -300,7 +300,7 @@ Result<std::unique_ptr<EngineSession>> EngineSession::create(SessionOptions opti
         std::fprintf(stderr, "question box: %s -> %s\n", text.c_str(), default_yes ? "yes" : "no");
         return default_yes;
     };
-    m.graphics = {m.display.get(), &m.images};
+    m.graphics = {m.display.get(), &m.images, &m.system.code_page};
     m.text.display = m.display.get(); m.text.fonts = m.fonts.get(); m.text.system = &m.system;
     m.text.code_page = &m.system.code_page; m.text.font_ids = &m.font.table.ids;
     m.font.fonts = m.fonts.get();

@@ -12,6 +12,8 @@
 #include <iterator>
 #include <optional>
 #include <system_error>
+#include <mutex>
+#include <SDL3/SDL.h>
 
 #include "formats/sdc.hpp"
 #include "resources/directory_index.hpp"
@@ -23,6 +25,22 @@ namespace {
 
 using vm::Ctx;
 using vm::Word;
+
+struct FileDialogState {
+    std::mutex mutex;
+    bool done = false;
+    std::string path;
+    std::vector<std::string> names, patterns;
+    std::vector<SDL_DialogFileFilter> filters;
+};
+
+void SDLCALL file_dialog_done(void* userdata, const char* const* files, int) {
+    std::unique_ptr<std::shared_ptr<FileDialogState>> owner(static_cast<std::shared_ptr<FileDialogState>*>(userdata));
+    auto& state = **owner;
+    std::lock_guard lock(state.mutex);
+    if (files && files[0]) state.path = files[0];
+    state.done = true;
+}
 
 void add(vm::SubopRegistry& r, std::uint16_t id, const char* name, int pops, int pushes, vm::SubopFn fn) {
     r.add({id, name, static_cast<std::uint8_t>(pops), static_cast<std::uint8_t>(pushes), std::move(fn)});
@@ -1082,6 +1100,60 @@ void register_system_subops(vm::SubopRegistry& r, SystemState& state, ArcResourc
         return 0;
     });
     add(r, 0x803B, "file dialog", 6, 1, [](Ctx& c) { for (int i = 0; i < 6; ++i) c.pop(); c.push(0xFFFFFFFFu); return 0; }); // always cancelled
+    r.add({0x8138, "file dialog with filters", 7, 1, [s](Ctx& c) {
+        const Word kind = c.pop(), initial = c.pop(), title = c.pop(), patterns = c.pop(), names = c.pop();
+        const Word count = c.pop(), output = c.pop();
+        if (!c.ok()) return 0;
+        if (count > 64) { c.fail(Errc::Range, "file dialog: too many filters"); return 0; }
+        if (!count || kind > 1 || !SDL_WasInit(SDL_INIT_VIDEO)) {
+            if (count) c.write(output, 0, 1);
+            c.push(1);
+            return 0;
+        }
+        auto state = std::make_shared<FileDialogState>();
+        for (Word i = 0; i < count && c.ok(); ++i) {
+            const auto name_addr = static_cast<Word>(c.read(names + 4 * i, 4, false));
+            const auto pattern_addr = static_cast<Word>(c.read(patterns + 4 * i, 4, false));
+            state->names.push_back(utf32_to_script(script_to_utf32(c.cstring(name_addr), s->code_page), 65001));
+            auto pattern = c.cstring(pattern_addr);
+            std::string normalized;
+            for (char ch : pattern) if (ch != '*' && ch != ' ' && ch != '.') normalized += ch;
+            state->patterns.push_back(std::move(normalized));
+        }
+        const auto title_text = utf32_to_script(script_to_utf32(c.cstring(title), s->code_page), 65001);
+        const auto initial_text = utf32_to_script(script_to_utf32(c.cstring(initial), s->code_page), 65001);
+        if (!c.ok()) return 0;
+        c.write(output, 0, 1);
+        for (std::size_t i = 0; i < state->names.size(); ++i)
+            state->filters.push_back({state->names[i].c_str(), state->patterns[i].c_str()});
+        auto props = SDL_CreateProperties();
+        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, state->filters.data());
+        SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, count);
+        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, SDL_GetKeyboardFocus());
+        SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title_text.c_str());
+        if (!initial_text.empty()) SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING, initial_text.c_str());
+        SDL_ShowFileDialogWithProperties(kind ? SDL_FILEDIALOG_SAVEFILE : SDL_FILEDIALOG_OPENFILE,
+                                        file_dialog_done, new std::shared_ptr<FileDialogState>(state), props);
+        SDL_DestroyProperties(props);
+        vm::WaitObject wait;
+        wait.kind = vm::WaitObject::Kind::Poll;
+        auto* machine = &c.vm;
+        const auto thread_id = c.t.id, code_page = s->code_page;
+        wait.poll = [state, machine, thread_id, output, code_page](const vm::WaitContext&) -> Result<vm::WaitUpdate> {
+            std::lock_guard lock(state->mutex);
+            if (!state->done) return vm::WaitUpdate::pending();
+            auto path = utf32_to_script(utf8_to_utf32(state->path), code_page);
+            if (path.size() >= 0x30c) path.clear();
+            if (auto* thread = machine->find(thread_id)) {
+                Ctx resumed(*machine, *thread);
+                resumed.write_cstring(output, path);
+                if (!resumed.ok()) return std::unexpected(*resumed.error);
+            }
+            return vm::WaitUpdate::complete({path.empty() ? 1u : 0u});
+        };
+        c.suspend(std::move(wait), 1);
+        return static_cast<int>(vm::StayThread);
+    }, 1});
     add(r, 0x803F, "install paths", 4, 1, [](Ctx& c) { for (int i = 0; i < 4; ++i) c.pop(); c.push(0); return 0; });
     // TODO: 80:63 selects the fullscreen scaling mode; keep the current
     // letterboxed layout until fullscreen presentation and input mapping support it.

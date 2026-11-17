@@ -8,9 +8,17 @@
 #include <cstdlib>
 #include <cstdio>
 #include <functional>
+#include <fstream>
 #include <optional>
 #include "bindings/graphics_subops.hpp"
 #include "render/background_fx.hpp"
+#include "text/encoding.hpp"
+
+extern "C" {
+#include <libavformat/avformat.h>
+#include <libavcodec/avcodec.h>
+#include <libswscale/swscale.h>
+}
 
 #include <string>
 
@@ -31,6 +39,50 @@ constexpr Word kErrNoSlot = 0x80000003; // what the engine's slot table reports 
 bool slot_ok(Ctx& c, Word id) {
     if (id > kMaxSlot) c.fail(Errc::Range, "image slot " + std::to_string(id) + " out of range");
     return c.ok();
+}
+
+std::optional<SlotImage> load_external_image(const std::string& path, Word mode) {
+    std::ifstream file(std::filesystem::u8path(path), std::ios::binary);
+    std::array<unsigned char, 8> header{};
+    file.read(reinterpret_cast<char*>(header.data()), header.size());
+    const std::size_t bytes = static_cast<std::size_t>(file.gcount());
+    const char* demuxer = nullptr;
+    if (bytes >= 3 && header[0] == 0xff && header[1] == 0xd8 && header[2] == 0xff) demuxer = "jpeg_pipe";
+    else if (bytes >= 8 && std::memcmp(header.data(), "\x89PNG\r\n\x1a\n", 8) == 0) demuxer = "png_pipe";
+    else if (bytes >= 2 && header[0] == 'B' && header[1] == 'M') demuxer = "bmp_pipe";
+    else if (bytes >= 6 && std::memcmp(header.data(), "GIF8", 4) == 0) demuxer = "gif_pipe";
+    else if (bytes >= 4 && (std::memcmp(header.data(), "II\x2a\0", 4) == 0 || std::memcmp(header.data(), "MM\0\x2a", 4) == 0)) demuxer = "tiff_pipe";
+    if (!demuxer) return std::nullopt;
+    AVFormatContext* format = nullptr;
+    if (avformat_open_input(&format, path.c_str(), av_find_input_format(demuxer), nullptr) < 0) return std::nullopt;
+    auto format_owner = std::unique_ptr<AVFormatContext, void(*)(AVFormatContext*)>(format, [](AVFormatContext* p) { avformat_close_input(&p); });
+    if (avformat_find_stream_info(format, nullptr) < 0) return std::nullopt;
+    const int stream = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (stream < 0) return std::nullopt;
+    const AVCodec* codec = avcodec_find_decoder(format->streams[stream]->codecpar->codec_id);
+    if (!codec) return std::nullopt;
+    auto context = std::unique_ptr<AVCodecContext, void(*)(AVCodecContext*)>(avcodec_alloc_context3(codec), [](AVCodecContext* p) { avcodec_free_context(&p); });
+    if (!context || avcodec_parameters_to_context(context.get(), format->streams[stream]->codecpar) < 0 || avcodec_open2(context.get(), codec, nullptr) < 0) return std::nullopt;
+    auto packet = std::unique_ptr<AVPacket, void(*)(AVPacket*)>(av_packet_alloc(), [](AVPacket* p) { av_packet_free(&p); });
+    auto frame = std::unique_ptr<AVFrame, void(*)(AVFrame*)>(av_frame_alloc(), [](AVFrame* p) { av_frame_free(&p); });
+    if (!packet || !frame) return std::nullopt;
+    bool decoded = false;
+    while (av_read_frame(format, packet.get()) >= 0) {
+        if (packet->stream_index == stream && avcodec_send_packet(context.get(), packet.get()) >= 0 && avcodec_receive_frame(context.get(), frame.get()) >= 0) decoded = true;
+        av_packet_unref(packet.get());
+        if (decoded) break;
+    }
+    if (!decoded || frame->width <= 0 || frame->height <= 0 || frame->width > 16384 || frame->height > 16384) return std::nullopt;
+    auto scaler = std::unique_ptr<SwsContext, void(*)(SwsContext*)>(sws_getContext(frame->width, frame->height, static_cast<AVPixelFormat>(frame->format), frame->width, frame->height, AV_PIX_FMT_BGRA, SWS_BILINEAR, nullptr, nullptr, nullptr), sws_freeContext);
+    if (!scaler) return std::nullopt;
+    SlotImage image;
+    image.width = frame->width; image.height = frame->height;
+    image.format = mode == 1 ? SlotFormat::Bgrx : SlotFormat::Bgra;
+    image.pixels.resize(std::size_t(image.width) * image.height);
+    std::uint8_t* output[] = {reinterpret_cast<std::uint8_t*>(image.pixels.data())};
+    int stride[] = {frame->width * 4};
+    if (sws_scale(scaler.get(), frame->data, frame->linesize, 0, frame->height, output, stride) != frame->height) return std::nullopt;
+    return image;
 }
 
 void check(Ctx& c, const Result<void>& r) {
@@ -61,6 +113,21 @@ void register_graphics_subops(vm::SubopRegistry& r, GraphicsHost& host) {
     // The base size of every slot (bmpmgr.c): -1 x -1 until set or after freeing, and the base size
     // in the header of a loaded picture (90:10); 92:12 sets it, 92:16 reads it. Scripts place pictures by it (90:5C's origin).
     auto base_sizes = std::make_shared<std::map<Word, std::pair<std::int32_t, std::int32_t>>>();
+    add(r, 0x90C4, "load image from file", 3, 1, [&host, &d, base_sizes](Ctx& c) {
+        const Word mode = c.pop();
+        const auto path = c.cstring(c.pop());
+        const Word slot = c.pop();
+        if (!c.ok() || !slot_ok(c, slot)) return 0;
+        const auto utf8 = utf32_to_script(script_to_utf32(path, host.code_page ? *host.code_page : 932), 65001);
+        auto image = load_external_image(utf8, mode);
+        if (std::getenv("OBGI_SLOTS")) std::fprintf(stderr, "90:C4 slot %u file %s: %s\n", slot, utf8.c_str(), image ? "decoded" : "failed");
+        if (!image) { c.push(1); return 0; }
+        d.vecmaps.erase(slot);
+        (*base_sizes)[slot] = {-1, -1};
+        auto uploaded = d.upload_slot(slot, image->width, image->height, image->format, image->pixels);
+        c.push(uploaded ? 0 : 2);
+        return 0;
+    });
     // ---- image slots ----
     add(r, 0x9010, "load image", 3, 0, [&host, &d, base_sizes](Ctx& c) {
         std::string name = c.cstring(c.pop());
