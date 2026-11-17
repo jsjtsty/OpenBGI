@@ -907,6 +907,23 @@ void register_system_subops(vm::SubopRegistry& r, SystemState& state, ArcResourc
         return 0;
     });
     add_setter(r, state, 0x8166, "resizable window"); // stored; native window style is not updated yet
+    add(r, 0x8168, "set window activity option", 1, 1, [s](Ctx& c) {
+        const Word value = c.pop();
+        if (!c.ok()) return 0;
+        const Word previous = s->values[0x8168];
+        s->values[0x8168] = value;
+        c.push(previous);
+        return 0;
+    });
+    // The original registers or unregisters global Print Screen hotkeys on Windows.
+    add(r, 0x8169, "print screen hotkeys", 1, 0, [](Ctx& c) { c.pop(); return 0; });
+    add_setter(r, state, 0x816A, "script error capture");
+    // No captured script error is available in the host error path yet.
+    add(r, 0x816B, "get captured script error", 1, 1, [](Ctx& c) {
+        c.pop();
+        if (c.ok()) c.push(0);
+        return 0;
+    });
     // 81:6C accepts sizes matching the desktop aspect ratio; the renderer currently keeps its own size.
     add(r, 0x816C, "render size", 2, 1, [s](Ctx& c) {
         auto h = static_cast<std::int32_t>(c.pop());
@@ -1081,6 +1098,33 @@ void register_system_subops(vm::SubopRegistry& r, SystemState& state, ArcResourc
     });
     add(r, 0x80E1, "run on exit", 3, 0, [](Ctx& c) { for (int i = 0; i < 3; ++i) c.pop(); return 0; });
     add(r, 0x80E3, "shell open", 1, 1, [](Ctx& c) { c.pop(); c.push(0); return 0; });
+    // Configure the touch trajectory buffer: capacity is limited to 512 samples.
+    // Touch input is not currently collected, so there is no history to clear.
+    add(r, 0x8116, "configure touch history", 2, 1, [](Ctx& c) {
+        c.pop(); // minimum distance between recorded points
+        const Word capacity = c.pop();
+        if (c.ok()) c.push(capacity <= 512 ? 1 : 0);
+        return 0;
+    });
+    add(r, 0x8110, "set key repeat option", 2, 1, [s](Ctx& c) {
+        const Word value = c.pop(), key = c.pop();
+        if (!c.ok()) return 0;
+        if (key > 255) { c.fail(Errc::Range, "invalid virtual key"); return 0; }
+        const Word old = s->key_repeat_options[key];
+        s->key_repeat_options[key] = value;
+        c.push(old);
+        return 0;
+    });
+    add(r, 0x811B, "set gamepad mapping", 2, 1, [s](Ctx& c) {
+        const Word value = c.pop(), index = c.pop();
+        if (!c.ok()) return 0;
+        if (index >= 36) { c.push(0); return 0; }
+        auto& mapping = s->records[0x811B];
+        if (mapping.size() < 36) mapping.resize(36);
+        mapping[index] = value;
+        c.push(1);
+        return 0;
+    });
     add(r, 0x8119, "touch points", 1, 1, [](Ctx& c) { c.pop(); c.push(0); return 0; });
     add(r, 0x81F7, "create shortcut", 4, 1, [](Ctx& c) { for (int i = 0; i < 4; ++i) c.pop(); c.push(0); return 0; });
     add(r, 0x8015, "skip latch", 1, 0, [s](Ctx& c) {

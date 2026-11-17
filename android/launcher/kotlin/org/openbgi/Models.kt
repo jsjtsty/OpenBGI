@@ -1,12 +1,11 @@
 package org.openbgi
 
 enum class GpuDriver(val cliValue: String?) {
-    AUTO(null),
     VULKAN("vulkan")
 }
 
 data class PlayOptions(
-    val driver: GpuDriver = GpuDriver.AUTO,
+    val driver: GpuDriver = GpuDriver.VULKAN,
     val entryArc: String = "autoload.arc",
     val entryName: String = "ipl._bp"
 )
@@ -31,6 +30,7 @@ data class ProbeInfo(
     val ok: Boolean,
     val complete: Boolean,
     val arcsFound: Int,
+    val archiveFormats: List<String> = emptyList(),
     val hasScPatch: Boolean,
     val gameID: String,
     val gameName: String,

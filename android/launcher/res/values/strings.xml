@@ -14,7 +14,6 @@
     <string name="play">Play</string>
     <string name="engine_options">Engine Options</string>
     <string name="gpu_driver">GPU Driver</string>
-    <string name="driver_auto">Auto</string>
     <string name="driver_vulkan">Vulkan</string>
     <string name="advanced_entry">Advanced Entry Options</string>
     <string name="entry_arc">Entry Archive</string>
@@ -29,6 +28,8 @@
     <string name="diagnostics">Diagnostics</string>
     <string name="game_id">Game ID</string>
     <string name="archives_found">Archives Found</string>
+    <string name="resource_format_version">Resource Format Version</string>
+    <string name="unknown_format">Unknown Format</string>
     <string name="script_patch">Script Patch</string>
     <string name="simplified_chinese">Simplified Chinese</string>
     <string name="issues">Issues</string>

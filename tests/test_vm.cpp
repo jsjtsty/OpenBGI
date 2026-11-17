@@ -76,6 +76,31 @@ struct Fixture {
 
 } // namespace
 
+TEST_CASE("unloaded program bytes remain callable until the space is reused") {
+    Fixture f;
+    Asm root; root.ret();
+    Asm first; first.i8(42).ret();
+    Asm second; second.i8(7).ret();
+    f.provider.put("root", root);
+    f.provider.put("first", first);
+    f.provider.put("second", second);
+    auto thread = f.vm.spawn(small(), "", "root");
+    REQUIRE(thread);
+    Thread& t = **thread;
+    auto start = f.vm.load_module(t, "", "first");
+    REQUIRE(start);
+    REQUIRE(f.vm.unload_module(t));
+    t.ip = *start;
+    REQUIRE(f.vm.step(t));
+    CHECK(t.expr[t.depth - 1] == 42);
+    auto reused = f.vm.load_module(t, "", "second");
+    REQUIRE(reused);
+    CHECK(*reused == *start);
+    t.ip = *reused;
+    REQUIRE(f.vm.step(t));
+    CHECK(t.expr[t.depth - 1] == 7);
+}
+
 TEST_CASE("vm segment demand-zero, bounds and mapping ownership") {
     constexpr Word size = Word{1} << kTagShift;
     PagedSegment segment;

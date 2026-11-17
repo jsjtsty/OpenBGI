@@ -20,17 +20,17 @@ Result<Word> Vm::load_module(Thread& t, std::string_view arc, std::string_view n
     Word off = load_u32le(block->data()), n = load_u32le(block->data() + 4);
     if (static_cast<std::uint64_t>(off) + n > block->size())
         return fail(Errc::Format, "truncated program block: " + std::string(name));
-    Word start = static_cast<Word>(t.program.size());
+    Word start = t.modules.empty() ? 0 : t.modules.back().start + t.modules.back().size;
     if (static_cast<std::uint64_t>(start) + n > t.config.program_capacity)
         return fail(Errc::Range, "thread program capacity exceeded loading " + std::string(name));
-    t.program.insert(t.program.end(), block->begin() + off, block->begin() + off + n);
+    if (t.program.size() < static_cast<std::size_t>(start) + n) t.program.resize(static_cast<std::size_t>(start) + n);
+    std::copy_n(block->begin() + off, n, t.program.begin() + start);
     t.modules.push_back({start, n, std::string(arc), std::string(name)});
     return start;
 }
 
 Result<void> Vm::unload_module(Thread& t) {
     if (t.modules.empty()) return fail(Errc::Range, "no program block to unload");
-    t.program.resize(t.modules.back().start);
     t.modules.pop_back();
     return {};
 }

@@ -81,7 +81,7 @@ class LibraryStore(private val context: Context) {
                 val o = arr.getJSONObject(i)
                 val optObj = o.optJSONObject("options")
                 val drvName = optObj?.optString("driver", "AUTO") ?: "AUTO"
-                val drv = GpuDriver.entries.firstOrNull { it.name == drvName } ?: GpuDriver.AUTO
+                val drv = GpuDriver.entries.firstOrNull { it.name == drvName } ?: GpuDriver.VULKAN
                 list.add(
                     Install(
                         id = o.getString("id"),

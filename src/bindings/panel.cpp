@@ -303,6 +303,7 @@ void panel_input(SystemState& s) {
     std::stable_sort(panels.begin(), panels.end(), [&](const auto& a, const auto& b) {
         return priority(a) > priority(b);
     });
+    bool pointer_blocked = false;
     for (auto [id, control] : panels) {
         auto& ic = *control;
         if (trace_panel && trace_press)
@@ -312,13 +313,17 @@ void panel_input(SystemState& s) {
         if (ic.groups.empty() || ic.paint_only || (ic.basic && ic.info[0] == 0)) continue; // not started, painted only, or a plain panel that has decided
         const Sprite* win = s.display->find_sprite(ic.window);
         if (win && (!win->is_shown() || !s.display->windows_shown)) continue;
+        const std::uint32_t win_key = ((win ? win->priority : 0u) << 20) | 0xFFFFFu;
+        const bool key_layer = !ic.modal || (s.input_enabled && !s.key_layers.empty() && win_key >= s.key_layers.front());
+        const bool obscured = pointer_blocked;
+        if (ic.modal && s.input_enabled && key_layer) pointer_blocked = true;
         // Pointer hit testing covers every group. current_group only controls
         // keyboard navigation; the reference's flat button list has no group filter.
         int hg = -1, hi = -1;
         std::int32_t lx = 0, ly = 0;
         std::int32_t best_priority = std::numeric_limits<std::int32_t>::min();
         int best_order = -1, order = 0;
-        for (int gi = 0; gi < int(ic.groups.size()); ++gi) {
+        for (int gi = 0; !obscured && gi < int(ic.groups.size()); ++gi) {
             const auto& g = ic.groups[static_cast<std::size_t>(gi)];
             for (std::size_t i = 0; i < g.buttons.size(); ++i, ++order) {
                 const auto& b = g.buttons[i];
@@ -370,9 +375,7 @@ void panel_input(SystemState& s) {
 
         // what was pressed since the last update, as logical input bits (a non-modal panel only reacts to the mouse buttons,
         // the wheel and the cancel key)
-        const bool pointer_layer = ic.modal || hi >= 0 || (ic.mouse && win && sprite_hit(*s.display, ic.window, mouse_x, mouse_y));
-        const std::uint32_t win_key = ((win ? win->priority : 0u) << 20) | 0xFFFFFu;
-        const bool key_layer = !ic.modal || (s.input_enabled && !s.key_layers.empty() && win_key >= s.key_layers.front());
+        const bool pointer_layer = !obscured && (ic.modal || hi >= 0 || (ic.mouse && win && sprite_hit(*s.display, ic.window, mouse_x, mouse_y)));
         std::uint32_t bits = 0;
         std::array<bool, 256> pressed_now{};
         if (s.input_enabled && pointer_layer && key_layer) {

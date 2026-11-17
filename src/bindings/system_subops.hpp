@@ -198,6 +198,7 @@ struct SystemState : InputState {
     };
     std::map<std::uint32_t, Knob> knobs;          // by handle
     std::vector<std::uint32_t> knob_wheel;        // 90:DE / 90:DF: knobs the mouse wheel scrolls, newest first
+    std::unordered_map<std::uint32_t, std::uint32_t> key_repeat_options; // 81:10
     std::uint32_t knob_focus = 0;                // the knob being dragged
     std::uint32_t knob_seen_left = 0, knob_seen_right = 0; // presses already looked at
     std::map<std::uint32_t, std::uint32_t> typesetting; // 91:9A: key -> value (analysis/排版引擎.md)

@@ -22,6 +22,23 @@ constexpr std::uint32_t kTextSlot = 0x7FFF0000;
 } // namespace
 
 void register_text_subops(vm::SubopRegistry& r, TextHost& host) {
+    r.add({0x929F, "set text layout override", 1, 0, [&host](Ctx& c) {
+        const Word value = c.pop();
+        if (c.ok()) host.text_layout_override = value;
+        return 0;
+    }});
+    // Configure the font used by <l> spans. Zero size/width selects the engine default.
+    r.add({0x929D, "configure alternate text style", 5, 1, [&host](Ctx& c) {
+        std::array<Word, 5> args;
+        for (int i = 4; i >= 0; --i) args[i] = c.pop();
+        if (!c.ok()) return 0;
+        const auto size = static_cast<std::int32_t>(args[1]);
+        const auto width = static_cast<std::int32_t>(args[2]);
+        if (size != 0 && (size < 4 || size > 200)) c.push(2);
+        else if (width != 0 && (width < 25 || width > 200)) c.push(3);
+        else { host.alternate_text_style = args; c.push(0); }
+        return 0;
+    }});
     // 92:1E (slot, x, y, text, font id, size, bold, a, b) -> width: draws one text into an image slot with a registered font (the
     // reading of the arguments follows FUN_00494b80 / FUN_00404160 of the game: the font is found by its id in the B0:C1 table).
     // Colour and the last two arguments (always 0 in the game's scripts) are not known: white text is drawn.

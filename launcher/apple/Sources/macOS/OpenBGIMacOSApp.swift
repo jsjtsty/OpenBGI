@@ -22,7 +22,8 @@ struct OpenBGIMacOSApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("OpenBGI") {
+        // The game temporarily hides this window; reopening the app must reuse it.
+        Window("OpenBGI", id: "library") {
             NavigationSplitView {
                 List(filteredInstalls, selection: $selection) { install in
                     GameRowView(store: store, install: install)

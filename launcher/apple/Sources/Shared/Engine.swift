@@ -79,7 +79,40 @@ enum Engine {
     }
 
     @MainActor
+    private static weak var launcherWindow: UIWindow?
+
+    @MainActor
+    static func captureLauncherWindow() {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let ws = scene as? UIWindowScene else { continue }
+            if let key = ws.windows.first(where: { $0.isKeyWindow && $0.rootViewController != nil })
+                ?? ws.windows.first(where: { $0.rootViewController != nil }) {
+                launcherWindow = key
+                return
+            }
+        }
+    }
+
+    @MainActor
+    static func waitForLandscape() async {
+        // Give UIWindowScene time to finish rotating from portrait before SDL_CreateWindow hijacks the main runloop.
+        let deadline = Date().addingTimeInterval(1.0)
+        while Date() < deadline {
+            let isLandscape = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .allSatisfy { (ws: UIWindowScene) in ws.interfaceOrientation.isLandscape }
+            if isLandscape { break }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+    }
+
+    @MainActor
     static func restoreLauncherWindow() {
+        if let w = launcherWindow, w.rootViewController != nil {
+            w.makeKeyAndVisible()
+            return
+        }
         for scene in UIApplication.shared.connectedScenes {
             guard let ws = scene as? UIWindowScene else { continue }
             for window in ws.windows where window.rootViewController != nil {

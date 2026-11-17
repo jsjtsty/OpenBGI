@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -684,36 +686,11 @@ private fun DetailScreen(
 
             // Engine Options
             M3SectionGroup(title = stringResource(R.string.engine_options)) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        stringResource(R.string.gpu_driver),
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        val drivers = GpuDriver.entries
-                        drivers.forEachIndexed { idx, drv ->
-                            SegmentedButton(
-                                selected = install.options.driver == drv,
-                                onClick = {
-                                    store.update(install.id) {
-                                        it.copy(options = it.options.copy(driver = drv))
-                                    }
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = drivers.size)
-                            ) {
-                                Text(
-                                    when (drv) {
-                                        GpuDriver.AUTO -> stringResource(R.string.driver_auto)
-                                        GpuDriver.VULKAN -> stringResource(R.string.driver_vulkan)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
+                M3InfoListItem(
+                    icon = Icons.Rounded.Memory,
+                    label = stringResource(R.string.gpu_driver),
+                    value = stringResource(R.string.driver_vulkan)
+                )
             }
 
             // Data & Saves
@@ -770,6 +747,22 @@ private fun DetailScreen(
                         label = stringResource(R.string.archives_found),
                         value = probe.arcsFound.toString()
                     )
+                    if (probe.archiveFormats.isNotEmpty()) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        val unknownFormat = stringResource(R.string.unknown_format)
+                        val formatText = probe.archiveFormats.joinToString(", ") {
+                            when (it) {
+                                "PackFile" -> "v1 (PackFile)"
+                                "BURIKO ARC20" -> "v2 (BURIKO ARC20)"
+                                else -> unknownFormat
+                            }
+                        }
+                        M3InfoListItem(
+                            icon = Icons.Rounded.Layers,
+                            label = stringResource(R.string.resource_format_version),
+                            value = formatText
+                        )
+                    }
                     if (probe.hasScPatch) {
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         M3InfoListItem(

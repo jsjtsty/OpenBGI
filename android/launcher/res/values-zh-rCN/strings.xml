@@ -14,7 +14,6 @@
     <string name="play">开始游戏</string>
     <string name="engine_options">引擎选项</string>
     <string name="gpu_driver">图形后端</string>
-    <string name="driver_auto">自动</string>
     <string name="driver_vulkan">Vulkan</string>
     <string name="advanced_entry">高级入口选项</string>
     <string name="entry_arc">入口归档</string>
@@ -29,6 +28,8 @@
     <string name="diagnostics">诊断</string>
     <string name="game_id">游戏 ID</string>
     <string name="archives_found">已发现归档</string>
+    <string name="resource_format_version">资源格式版本</string>
+    <string name="unknown_format">未知格式</string>
     <string name="script_patch">脚本补丁</string>
     <string name="simplified_chinese">简体中文</string>
     <string name="issues">问题</string>

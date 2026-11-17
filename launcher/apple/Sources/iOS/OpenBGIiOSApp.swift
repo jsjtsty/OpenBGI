@@ -2,16 +2,44 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    static var orientationLock: UIInterfaceOrientationMask =
+        UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
+
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        Self.orientationLock
+    }
+
+    @MainActor
+    static func setOrientation(_ mask: UIInterfaceOrientationMask) {
+        orientationLock = mask
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for window in scene.windows {
+                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+        }
+    }
+}
+
 @main
 struct OpenBGIiOSApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = LibraryStore()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var selection: String?
     @State private var showAbout = false
     @State private var showImporter = false
     @State private var isImporting = false
     @State private var importError: String?
     @State private var searchText = ""
     @State private var pendingDelete: Install?
+    @State private var pendingRename: Install?
+    @State private var renameText = ""
 
     private let rescanTimer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
 
@@ -23,52 +51,42 @@ struct OpenBGIiOSApp: App {
 
     var body: some Scene {
         WindowGroup {
-            NavigationStack {
-                Group {
-                    if store.installs.isEmpty {
+            Group {
+                if store.installs.isEmpty {
+                    NavigationStack {
                         emptyView
-                    } else {
+                            .navigationTitle("OpenBGI")
+                            .toolbar { appToolbar }
+                    }
+                } else {
+                    NavigationSplitView {
                         libraryList
-                    }
-                }
-                .navigationTitle("OpenBGI")
-                .toolbar {
-                    ToolbarItemGroup(placement: .topBarLeading) {
-                        Button {
-                            showImporter = true
-                        } label: {
-                            Image(systemName: "folder.badge.plus")
-                        }
-                        .disabled(isImporting)
-
-                        Button {
-                            store.sync()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .disabled(isImporting)
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            showAbout = true
-                        } label: {
-                            Image(systemName: "info.circle")
+                            .navigationTitle("OpenBGI")
+                            .toolbar { appToolbar }
+                            .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
+                    } detail: {
+                        if let id = selection ?? (horizontalSizeClass == .regular ? store.installs.first?.id : nil),
+                           let install = store.install(id) {
+                            InstallDetailView(store: store, install: install)
+                                .id(install.id)
+                        } else {
+                            ContentUnavailableView("Select a Game", systemImage: "gamecontroller")
                         }
                     }
                 }
-                .overlay {
-                    if isImporting {
-                        ZStack {
-                            Color.black.opacity(0.25).ignoresSafeArea()
-                            VStack(spacing: 12) {
-                                ProgressView()
-                                    .controlSize(.large)
-                                Text("Importing game folder...")
-                                    .font(.subheadline.weight(.medium))
-                            }
-                            .padding(24)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+            .overlay {
+                if isImporting {
+                    ZStack {
+                        Color.black.opacity(0.25).ignoresSafeArea()
+                        VStack(spacing: 12) {
+                            ProgressView()
+                                .controlSize(.large)
+                            Text("Importing game folder...")
+                                .font(.subheadline.weight(.medium))
                         }
+                        .padding(24)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                     }
                 }
             }
@@ -130,6 +148,45 @@ struct OpenBGIiOSApp: App {
                     }
                 }
             }
+            .alert("Rename Game", isPresented: Binding(
+                get: { pendingRename != nil },
+                set: { if !$0 { pendingRename = nil } }
+            )) {
+                TextField("Game Name", text: $renameText)
+                Button("Save") {
+                    if let target = pendingRename {
+                        store.rename(target.id, to: renameText)
+                    }
+                    pendingRename = nil
+                }
+                Button("Cancel", role: .cancel) { pendingRename = nil }
+            }
+            .onAppear {
+                if horizontalSizeClass == .regular && selection == nil {
+                    selection = store.installs.first?.id
+                }
+            }
+            .onChange(of: store.installs) { _, list in
+                if let sel = selection, !list.contains(where: { $0.id == sel }) {
+                    selection = horizontalSizeClass == .regular ? list.first?.id : nil
+                } else if horizontalSizeClass == .regular && selection == nil {
+                    selection = list.first?.id
+                }
+            }
+            .onChange(of: horizontalSizeClass) { _, sizeClass in
+                if sizeClass == .regular && selection == nil {
+                    selection = store.installs.first?.id
+                }
+            }
+            .onChange(of: store.playing) { _, active in
+                if active != nil {
+                    AppDelegate.setOrientation(.landscape)
+                } else {
+                    AppDelegate.setOrientation(
+                        UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
+                    )
+                }
+            }
             .onReceive(rescanTimer) { _ in
                 if scenePhase == .active && store.playing == nil {
                     store.sync()
@@ -143,14 +200,62 @@ struct OpenBGIiOSApp: App {
         }
     }
 
+    @ToolbarContentBuilder
+    private var appToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarLeading) {
+            Button {
+                showImporter = true
+            } label: {
+                Image(systemName: "folder.badge.plus")
+            }
+            .disabled(isImporting)
+
+            Button {
+                store.sync()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .disabled(isImporting)
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                showAbout = true
+            } label: {
+                Image(systemName: "info.circle")
+            }
+        }
+    }
+
     private var libraryList: some View {
-        List {
+        List(selection: $selection) {
             Section {
                 ForEach(filteredInstalls) { install in
-                    NavigationLink {
-                        InstallDetailView(store: store, install: install)
-                    } label: {
+                    NavigationLink(value: install.id) {
                         iOSGameCardRow(store: store, install: install)
+                    }
+                    .contextMenu {
+                        Button {
+                            store.play(install)
+                        } label: {
+                            Label("Play", systemImage: "play.fill")
+                        }
+                        .disabled(!store.canPlay(install))
+
+                        Button {
+                            renameText = install.name
+                            pendingRename = install
+                        } label: {
+                            Label("Rename...", systemImage: "pencil")
+                        }
+
+                        Divider()
+
+                        Button(role: .destructive) {
+                            pendingDelete = install
+                        } label: {
+                            Label(store.canDeleteFiles(install) ? "Delete" : "Remove", systemImage: "trash")
+                        }
+                        .disabled(store.playing == install.id)
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if store.playing != install.id {
@@ -263,8 +368,10 @@ struct OpenBGIiOSApp: App {
                     }
                 }
             }
+            .frame(maxWidth: 560)
             .padding(.horizontal, 20)
             .padding(.bottom, 32)
+            .frame(maxWidth: .infinity)
         }
         .background(Color(.systemGroupedBackground))
         .refreshable {

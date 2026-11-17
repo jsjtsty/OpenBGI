@@ -351,6 +351,41 @@ TEST_CASE("confirming a modal does not advance the message behind it" * doctest:
     CHECK(message.poll(s) == 1);
 }
 
+TEST_CASE("modal panel blocks clicks and hover selection behind it" * doctest::test_suite("gpu")) {
+    RendererOptions options; options.headless = true;
+    auto renderer = Renderer::create(options); REQUIRE(renderer);
+    auto display = Display::create(**renderer, 32, 32); REQUIRE(display);
+    auto& d = **display;
+    REQUIRE(d.create_slot(1, 4, 4, SlotFormat::Bgra));
+    constexpr Word back_window = 0xB0000000u, front_window = 0xB0000001u;
+    constexpr Word back_button = 0x7D000001u, front_button = 0x7D000002u;
+    d.sprite(back_window).visible = true;
+    auto& front_win = d.sprite(front_window); front_win.visible = true; front_win.priority = 1;
+    for (Word id : {back_button, front_button}) {
+        auto& sp = d.sprite(id); sp.slot = 1; sp.x = 4; sp.y = 5; sp.visible = true;
+    }
+    SystemState s; s.display = &d;
+    auto& back = s.icon_controls[1]; back.window = back_window; back.current_group = 0; back.info = {1, 0xFFFFFFFFu, 0xFFFFFFFFu, 0, 0, 0};
+    back.groups.emplace_back(); back.groups[0].hover_selects = true; back.groups[0].buttons.emplace_back();
+    auto& bb = back.groups[0].buttons[0]; bb.enabled = bb.shown = true; bb.sprite = back_button; bb.bmp_normal = 1; bb.x = 4; bb.y = 5;
+    auto& front = s.icon_controls[2]; front.window = front_window; front.modal = true;
+    front.groups.emplace_back(); front.groups[0].buttons.emplace_back();
+    auto& fb = front.groups[0].buttons[0]; fb.enabled = fb.shown = true; fb.sprite = front_button; fb.bmp_normal = 1;
+    s.mouse_x = 5; s.mouse_y = 6; s.press_input(1);
+    panel_input(s);
+    CHECK(front.info[3] == 1);
+    CHECK(back.groups[0].selected == -1);
+    CHECK(back.events.empty());
+    CHECK(back.info[3] == 0);
+    s.icon_controls.erase(2);
+    panel_input(s);
+    CHECK(back.groups[0].selected == -1); // returning without pointer movement is not a new selection
+    CHECK(back.info[3] == 0);
+    s.mouse_x = 6;
+    panel_input(s);
+    CHECK(back.groups[0].selected == 0);
+}
+
 TEST_CASE("plain panel buttons use the window text area's origin" * doctest::test_suite("gpu")) {
     RendererOptions options; options.headless = true;
     auto renderer = Renderer::create(options); REQUIRE(renderer);

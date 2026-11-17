@@ -199,6 +199,9 @@ Result<std::unique_ptr<Renderer>> Renderer::create(const RendererOptions& option
         m.offscreen = SDL_CreateGPUTexture(m.device, &ti);
         if (!m.offscreen) return std::unexpected(sdl_error("offscreen target"));
     } else {
+#if defined(SDL_PLATFORM_IOS)
+        SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+#endif
         m.window = SDL_CreateWindow(options.title, int(options.logical_width), int(options.logical_height),
                                     SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
         if (!m.window) return std::unexpected(sdl_error("SDL_CreateWindow"));

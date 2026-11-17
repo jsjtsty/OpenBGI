@@ -412,7 +412,8 @@ final class LibraryStore: ObservableObject {
         FileManager.default.createFile(atPath: flag.path, contents: nil)
         let started = Date()
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            Engine.captureLauncherWindow()
+            await Engine.waitForLandscape()
             let error = Engine.run(arguments: args, log: log)
             try? FileManager.default.removeItem(at: flag)
             guard let self else { return }
@@ -443,7 +444,9 @@ final class LibraryStore: ObservableObject {
         let started = Date()
         player = proc
         hiddenWindows = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain }
-        hiddenWindows.forEach { $0.orderOut(nil) }
+        // Hiding the only SwiftUI Window with orderOut makes the app terminate,
+        // leaving the player running without its supervising launcher.
+        NSApp.hide(nil)
         proc.terminationHandler = { [weak self] p in
             let errData = pipe.fileHandleForReading.readDataToEndOfFile()
             Task { @MainActor [weak self] in
@@ -475,6 +478,7 @@ final class LibraryStore: ObservableObject {
     private func restoreLauncherWindows() {
         let toRestore = hiddenWindows.filter { $0.canBecomeMain }
         hiddenWindows.removeAll()
+        NSApp.unhide(nil)
         if !toRestore.isEmpty {
             toRestore.forEach { $0.makeKeyAndOrderFront(nil) }
         }

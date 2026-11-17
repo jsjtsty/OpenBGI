@@ -911,12 +911,13 @@ Result<int> Vm::step(Thread& t) {
             auto [archive, name] = extensions[ext];
             // Mediator: push ip+16; call; ext F8 -- then the target block follows it directly.
             static constexpr std::uint8_t kMediator[16] = {0x06, 0x10, 0x00, 0x16, 0xff, 0xf8};
-            Word start = static_cast<Word>(t.program.size());
+            Word start = t.modules.empty() ? 0 : t.modules.back().start + t.modules.back().size;
             if (static_cast<std::uint64_t>(start) + 16 > t.config.program_capacity) {
                 c.fail(Errc::Range, "program capacity exceeded by extension mediator");
                 break;
             }
-            t.program.insert(t.program.end(), kMediator, kMediator + 16);
+            if (t.program.size() < static_cast<std::size_t>(start) + 16) t.program.resize(static_cast<std::size_t>(start) + 16);
+            std::copy_n(kMediator, 16, t.program.begin() + start);
             char hexid[4];
             std::snprintf(hexid, sizeof hexid, "%02X", ext);
             t.modules.push_back({start, 16, "[mediation]", hexid});

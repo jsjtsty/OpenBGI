@@ -1069,6 +1069,28 @@ void register_graphics_subops(vm::SubopRegistry& r, GraphicsHost& host) {
         check(c, d.upload_slot(static_cast<Word>(dst), out.w, out.h, di->format, out.px));
         return 0;
     });
+    // 90:CA fits the source into the destination, centering it with black margins.
+    add(r, 0x90CA, "fit image", 2, 0, [=, &d](Ctx& c) {
+        const Word src = c.pop(), dst = c.pop();
+        if (!c.ok()) return 0;
+        if (!exists(dst) || !exists(src)) { c.fail(Errc::Range, "invalid image slot for fit"); return 0; }
+        const SlotInfo di = *d.slot(dst);
+        auto from = picture(src);
+        if (!from || !from->w || !from->h || !di.width || !di.height) return 0;
+        const double scale = std::min(double(di.width) / from->w, double(di.height) / from->h);
+        const auto w = std::max(1u, static_cast<unsigned>(std::lround(from->w * scale)));
+        const auto h = std::max(1u, static_cast<unsigned>(std::lround(from->h * scale)));
+        const auto x0 = (di.width - std::min(w, di.width)) / 2;
+        const auto y0 = (di.height - std::min(h, di.height)) / 2;
+        std::vector<std::uint32_t> out(std::size_t{di.width} * di.height, 0);
+        for (unsigned y = 0; y < h && y + y0 < di.height; ++y)
+            for (unsigned x = 0; x < w && x + x0 < di.width; ++x)
+                out[std::size_t{y + y0} * di.width + x + x0] =
+                    from->px[std::size_t{std::min(from->h - 1, static_cast<unsigned>(y / scale))} * from->w +
+                             std::min(from->w - 1, static_cast<unsigned>(x / scale))];
+        check(c, d.upload_slot(dst, di.width, di.height, di.format, out));
+        return 0;
+    });
     // 90:C3 (dst, src): dst made src at half its size, 2 x 2 pixels averaged with rounding up (the save thumbnails)
     add(r, 0x90C3, "half size image", 2, 0, [=, &d](Ctx& c) {
         const auto src = static_cast<std::int32_t>(c.pop()), dst = static_cast<std::int32_t>(c.pop());
