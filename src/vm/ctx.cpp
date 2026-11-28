@@ -64,6 +64,15 @@ void Ctx::push(Word v) {
     t.depth = t.depth + 1 < t.expr.size() ? t.depth + 1 : 0;
 }
 
+void Ctx::set_sp(std::int64_t value) {
+    if (!ok()) return;
+    if (value < t.stack_base || value > t.available_stack_limit()) {
+        fail(Errc::Range, "stack pointer is outside the thread data area");
+        return;
+    }
+    t.sp = static_cast<Word>(value);
+}
+
 std::int64_t Ctx::read(Word addr, unsigned width, bool sign_extend) {
     std::uint8_t buf[4] = {};
     if (!ok()) return 0;
@@ -74,12 +83,14 @@ std::int64_t Ctx::read(Word addr, unsigned width, bool sign_extend) {
     case Tag::Global: good = !vm.global_ready || vm.global.read(off, width, buf); break;
     case Tag::Heap: break;
     case Tag::Program:
-        good = static_cast<std::uint64_t>(off) + width <= t.program.size();
-        if (good) std::copy_n(t.program.data() + off, width, buf);
+        good = static_cast<std::uint64_t>(off) + width <= t.program().size() &&
+               (!t.program_limit || static_cast<std::uint64_t>(off) + width <= t.program_limit);
+        if (good) std::copy_n(t.program().data() + off, width, buf);
         break;
     case Tag::Stack:
-        good = static_cast<std::uint64_t>(off) + width <= t.stack.size();
-        if (good) std::copy_n(t.stack.data() + off, width, buf);
+        good = static_cast<std::uint64_t>(off) + width <= t.stack().size() &&
+               (!t.stack_limit || static_cast<std::uint64_t>(off) + width <= t.stack_limit);
+        if (good) std::copy_n(t.stack().data() + off, width, buf);
         break;
     }
     if (!good) {
@@ -119,12 +130,14 @@ void Ctx::read_bytes(Word addr, std::size_t n, std::vector<std::uint8_t>& out) {
     case Tag::Global: good = !vm.global_ready || vm.global.read(off, n, out.data()); break;
     case Tag::Heap: break;
     case Tag::Program:
-        good = static_cast<std::uint64_t>(off) + n <= t.program.size();
-        if (good) std::copy_n(t.program.data() + off, n, out.data());
+        good = n <= t.program().size() && off <= t.program().size() - n &&
+               (!t.program_limit || (n <= t.program_limit && off <= t.program_limit - n));
+        if (good) std::copy_n(t.program().data() + off, n, out.data());
         break;
     case Tag::Stack:
-        good = static_cast<std::uint64_t>(off) + n <= t.stack.size();
-        if (good) std::copy_n(t.stack.data() + off, n, out.data());
+        good = n <= t.stack().size() && off <= t.stack().size() - n &&
+               (!t.stack_limit || (n <= t.stack_limit && off <= t.stack_limit - n));
+        if (good) std::copy_n(t.stack().data() + off, n, out.data());
         break;
     }
     if (!good) fail(Errc::Range, "read out of bounds: " + hex(addr) + "+" + std::to_string(n));
@@ -148,12 +161,14 @@ void Ctx::write_bytes(Word addr, const std::uint8_t* data, std::size_t n) {
     case Tag::Global: good = !vm.global_ready || vm.global.write(off, n, data); break;
     case Tag::Heap: break;
     case Tag::Program:
-        good = static_cast<std::uint64_t>(off) + n <= t.program.size();
-        if (good) std::copy_n(data, n, t.program.data() + off);
+        good = n <= t.program().size() && off <= t.program().size() - n &&
+               (!t.program_limit || (n <= t.program_limit && off <= t.program_limit - n));
+        if (good) std::copy_n(data, n, t.program().data() + off);
         break;
     case Tag::Stack:
-        good = static_cast<std::uint64_t>(off) + n <= t.stack.size();
-        if (good) std::copy_n(data, n, t.stack.data() + off);
+        good = n <= t.stack().size() && off <= t.stack().size() - n &&
+               (!t.stack_limit || (n <= t.stack_limit && off <= t.stack_limit - n));
+        if (good) std::copy_n(data, n, t.stack().data() + off);
         break;
     }
     if (!good) fail(Errc::Range, "write out of bounds: " + hex(addr) + "+" + std::to_string(n));

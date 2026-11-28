@@ -23,6 +23,10 @@ extern "C" {
  * truncated to `error_size`. */
 OBGI_API int obgi_run(int argc, char** argv, char* error, size_t error_size);
 
+/* iOS launcher entry point. window_scene is a borrowed UIWindowScene pointer
+ * kept alive by the caller for the duration of the session. */
+OBGI_API int obgi_run_in_window_scene(int argc, char** argv, char* error, size_t error_size, void* window_scene);
+
 typedef struct obgi_game_info {
     char id[64];    /* normalized short name, e.g. from system.arc debug.inf or folder name */
     char name[128]; /* display name */

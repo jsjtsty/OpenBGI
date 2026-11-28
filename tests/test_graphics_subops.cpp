@@ -67,6 +67,31 @@ TEST_CASE("90:C4 identifies external image contents despite a misleading extensi
     std::filesystem::remove(path);
 }
 
+TEST_CASE("90:C5 saves image formats that can be loaded again" * doctest::test_suite("gpu")) {
+    RendererOptions options; options.headless = true;
+    auto renderer = Renderer::create(options); REQUIRE(renderer);
+    auto display = Display::create(**renderer, 8, 8); REQUIRE(display);
+    GraphicsHost host{display->get(), nullptr}; SubopRegistry registry; register_graphics_subops(registry, host);
+    const std::vector<std::uint32_t> pixels(16, 0xff4080c0);
+    REQUIRE((*display)->upload_slot(1, 4, 4, SlotFormat::Bgra, pixels));
+    for (Word format = 0; format < 5; ++format) {
+        const auto path = std::filesystem::temp_directory_path() / ("openbgi-save-test-" + std::to_string(format));
+        MemProvider provider;
+        provider.set(Asm().i32(0x200).i32(0x100).i32(format).i32(90).i32(1).sub(0x90, 0xc5).raw({0x0a, 0x02})
+                         .i32(0x204).i32(2).i32(0x100).i32(2).sub(0x90, 0xc4).raw({0x0a, 0x02}).ret());
+        Vm vm(provider, registry); put_string(vm, 0x100, path.string().c_str());
+        ThreadConfig cfg; cfg.stack_size = 1024;
+        REQUIRE(vm.spawn(cfg, "test", "save image")); REQUIRE(vm.run_frame(0));
+        std::uint8_t result[8]; REQUIRE(vm.global.read(0x200, sizeof result, result));
+        CAPTURE(format);
+        CHECK(load_u32le(result) == 0);
+        CHECK(load_u32le(result + 4) == 0);
+        auto decoded = (*display)->read_slot(2); REQUIRE(decoded); CHECK(decoded->size() == 16);
+        if (format == 0 || format == 3 || format == 4) CHECK(((*decoded)[0] & 0xffffffu) == 0x4080c0u);
+        std::filesystem::remove(path);
+    }
+}
+
 TEST_CASE("90:19 without a gray map crossfades rather than layering pictures" * doctest::test_suite("gpu")) {
     RendererOptions options; options.headless = true;
     auto renderer = Renderer::create(options); REQUIRE(renderer);
@@ -140,10 +165,22 @@ TEST_CASE("discrete slider values map to positions and dragging returns step ind
     REQUIRE(vm.spawn(config, "test", "slider")); REQUIRE(vm.run_frame(0));
     CHECK(d.find_sprite(thumb)->x == 173);
     CHECK(state.knobs.at(knob).value_x == 173);
-    state.knob_focus = knob; state.left_down = true; state.mouse_x = 90; state.mouse_y = 0;
+    state.mouse_x = 173; state.mouse_y = 0; state.left_down = true;
+    state.press_input(1);
+    knob_input(state);
+    CHECK(state.knob_focus == knob);
+    CHECK_FALSE(consume_input_trigger(state, 1));
+    REQUIRE(state.event_queue.size() == 1);
+    CHECK(state.event_queue.front() == std::array<Word, 3>{0x1000, knob, 0});
+    state.mouse_x = 90;
     knob_input(state);
     CHECK(state.knobs.at(knob).value_x == 90);
     CHECK(d.find_sprite(thumb)->x == 90);
+    state.left_down = false;
+    knob_input(state);
+    CHECK(state.knob_focus == 0);
+    REQUIRE(state.event_queue.size() == 2);
+    CHECK(state.event_queue.back() == std::array<Word, 3>{0x1001, knob, 0});
 }
 
 TEST_CASE("object position queries follow a moved master before rendering" * doctest::test_suite("gpu")) {

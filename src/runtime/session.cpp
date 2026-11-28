@@ -268,12 +268,17 @@ Result<std::unique_ptr<EngineSession>> EngineSession::create(SessionOptions opti
             return eustia_auto_delay(setting);
         };
     }
-    if (has_gbk_story_patch(m.resources)) {
+    if (has_senmomo_utf8_patch(m.resources)) {
+        m.system.code_page = 65001;
+        m.system.code_page_locked = true;
+    } else if (has_gbk_story_patch(m.resources)) {
         m.system.code_page = 936;
         m.system.code_page_locked = true;
     }
     RendererOptions ro;
     ro.headless = !m.options.window;
+    ro.window_scene = m.options.window_scene;
+    ro.input_log = m.options.input_log;
     ro.logical_width = m.options.width; ro.logical_height = m.options.height;
     ro.driver = m.options.driver.empty() ? nullptr : m.options.driver.c_str();
     ro.shader_dir = !m.options.shader_dir.empty()
@@ -301,6 +306,7 @@ Result<std::unique_ptr<EngineSession>> EngineSession::create(SessionOptions opti
         return default_yes;
     };
     m.graphics = {m.display.get(), &m.images, &m.system.code_page};
+    m.graphics.output_path = [&system = m.system](const std::string& path) { return script_host_path(system, path); };
     m.text.display = m.display.get(); m.text.fonts = m.fonts.get(); m.text.system = &m.system;
     m.text.code_page = &m.system.code_page; m.text.font_ids = &m.font.table.ids;
     m.font.fonts = m.fonts.get();

@@ -1,0 +1,13 @@
+diff --git a/src/events/SDL_touch.c b/src/events/SDL_touch.c
+--- a/src/events/SDL_touch.c
++++ b/src/events/SDL_touch.c
+@@ -613,4 +613,9 @@ void SDL_QuitTouch(void)
++        // A destroyed touch device won't send a release for the tracked finger.
++        finger_touching = false;
++        track_fingerid = 0;
++        track_touchid = 0;
++
+         SDL_free(SDL_touchDevices);
+         SDL_touchDevices = NULL;
+     }
+     SDL_UnlockTouch();

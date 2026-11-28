@@ -283,14 +283,15 @@ bool moved_selection(SystemState& s, SystemState::IconControl& ic, std::uint32_t
 
 } // namespace
 
-void panel_input(SystemState& s) {
+void panel_input(SystemState& s, std::optional<std::array<int, 2>> knob_click) {
     if (!s.display) return;
     const bool trace_panel = std::getenv("OBGI_TRACEPANEL") != nullptr;
     const bool trace_press = s.input_pending[1] || s.input_pending[2] || s.input_pending[3] || !s.wheel_events.empty();
     // A click and a later pointer move can arrive in the same host poll. Hit-test
     // the click at its event position, not at the final position in that batch.
-    const int mouse_x = s.input_pending[1] && s.click_position_valid ? s.click_x : s.mouse_x;
-    const int mouse_y = s.input_pending[1] && s.click_position_valid ? s.click_y : s.mouse_y;
+    if (s.input_pending[1] || s.left_down) knob_click.reset();
+    const int mouse_x = knob_click ? (*knob_click)[0] : s.input_pending[1] && s.click_position_valid ? s.click_x : s.mouse_x;
+    const int mouse_y = knob_click ? (*knob_click)[1] : s.input_pending[1] && s.click_position_valid ? s.click_y : s.mouse_y;
     // A press is consumed by the first panel that handles it. Visit panels in
     // the same top-to-bottom order as their owning windows, not by control ID.
     std::vector<std::pair<std::uint32_t, SystemState::IconControl*>> panels;
@@ -379,6 +380,10 @@ void panel_input(SystemState& s) {
         std::uint32_t bits = 0;
         std::array<bool, 256> pressed_now{};
         if (s.input_enabled && pointer_layer && key_layer) {
+            if (knob_click && !ic.basic && hi >= 0 && (ic.input_mask & 1) == 0) {
+                bits |= 1;
+                knob_click.reset();
+            }
             for (std::uint32_t bit : kPanelBits) {
                 // A non-modal panel polls only the mouse, wheel and cancel groups
                 // (0x2C3). Do not consume navigation keys that it will discard.

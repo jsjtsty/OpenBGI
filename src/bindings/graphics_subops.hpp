@@ -10,6 +10,7 @@ struct GraphicsHost {
     Display* display = nullptr;
     ArcImageSource* images = nullptr;
     const std::uint32_t* code_page = nullptr;
+    std::function<std::filesystem::path(const std::string&)> output_path;
 };
 
 // Image slots (90:10..90:1F) and display objects (90:30..90:57). Stack effects and argument order follow

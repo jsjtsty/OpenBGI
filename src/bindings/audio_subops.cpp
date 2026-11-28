@@ -1,5 +1,7 @@
 #include "bindings/audio_subops.hpp"
 
+#include <algorithm>
+#include <cstring>
 #include <string>
 #include <chrono>
 #include <functional>
@@ -64,6 +66,17 @@ struct SoundLoad {
     }
 };
 
+int await_sound(Ctx& c, std::function<Result<vm::WaitUpdate>()> complete) {
+    auto result = complete();
+    if (!result) { c.fail(result.error().code, result.error().message); return 0; }
+    if (result->status == vm::WaitUpdate::Status::Complete) return 0;
+    vm::WaitObject wait;
+    wait.kind = vm::WaitObject::Kind::Resource;
+    wait.poll = [complete = std::move(complete)](const vm::WaitContext&) { return complete(); };
+    c.suspend(std::move(wait), 0);
+    return static_cast<int>(vm::StayThread);
+}
+
 // Complete on the VM thread, never from a decoder or the audio callback.
 int load_sound(Ctx& c, const std::shared_ptr<SoundCache>& cache, Mixer& mixer, Bank bank, Word ch,
                std::string prefix, std::string first, std::string second, bool join,
@@ -89,13 +102,7 @@ int load_sound(Ctx& c, const std::shared_ptr<SoundCache>& cache, Mixer& mixer, B
             static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count()));
         return vm::WaitUpdate::complete();
     };
-    auto result = complete();
-    if (!result) { c.fail(result.error().code, result.error().message); return 0; }
-    if (result->status == vm::WaitUpdate::Status::Complete) return 0;
-    vm::WaitObject wait; wait.kind = vm::WaitObject::Kind::Resource;
-    wait.poll = [complete = std::move(complete)](const vm::WaitContext&) { return complete(); };
-    c.suspend(std::move(wait), 0);
-    return static_cast<int>(vm::StayThread);
+    return await_sound(c, std::move(complete));
 }
 
 } // namespace
@@ -238,6 +245,62 @@ void register_audio_subops(vm::SubopRegistry& r, SoundHost& host) {
         Word ms = c.pop(), ch = c.pop();
         if (c.ok() && channel_ok(c, Bank::Point, ch)) check(c, mx.fade_to(Bank::Point, ch, 0, ms, false));
         return 0;
+    });
+    // (ch, BW address, fade-in ms, gain 16.16, time scale 16.16). bsctrl2 uses unit time scale,
+    // then plays the registered sound with A0:24.
+    add(r, 0xA028, "register point sound from memory", 5, 0, [&mx, cache](Ctx& c) {
+        c.pop(); // Point playback currently uses the decoded duration.
+        const auto gain = static_cast<std::int32_t>(c.pop());
+        const Word fade_ms = c.pop(), addr = c.pop(), ch = c.pop();
+        if (!c.ok() || !channel_ok(c, Bank::Point, ch)) return 0;
+
+        constexpr std::size_t header_size = 0x40, max_payload = 64u * 1024u * 1024u;
+        std::vector<std::uint8_t> bytes;
+        c.read_bytes(addr, header_size, bytes);
+        if (!c.ok()) return 0;
+        const auto payload_size = load_u32le(bytes.data() + 8);
+        if (load_u32le(bytes.data()) != header_size || std::memcmp(bytes.data() + 4, "bw  ", 4) != 0 ||
+            payload_size > max_payload) {
+            c.fail(Errc::Format, "invalid in-memory BW sound header");
+            return 0;
+        }
+        c.read_bytes(addr, header_size + payload_size, bytes);
+        if (!c.ok()) return 0;
+
+        const auto ticket = mx.reserve_load(Bank::Point, ch);
+        const auto estimate = bytes.size();
+        auto request = cache->transform("memory BW", [bytes = std::move(bytes), gain, fade_ms]() -> Result<SoundCache::Pointer> {
+            auto decoded = decode_bw(bytes);
+            if (!decoded) return std::unexpected(decoded.error());
+            auto& pcm = **decoded;
+            if (gain != 0x10000) {
+                for (auto& sample : pcm.samples) {
+                    const auto scaled = std::int64_t{sample} * gain / 0x10000;
+                    sample = static_cast<std::int16_t>(std::clamp<std::int64_t>(scaled, -32768, 32767));
+                }
+            }
+            const auto fade_frames = std::uint64_t{fade_ms} * pcm.sample_rate / 1000;
+            if (fade_frames <= pcm.frames()) {
+                for (std::uint64_t frame = 0; frame < fade_frames; ++frame) {
+                    for (std::uint32_t channel = 0; channel < pcm.channels; ++channel) {
+                        auto& sample = pcm.samples[frame * pcm.channels + channel];
+                        sample = static_cast<std::int16_t>(std::int64_t{sample} * static_cast<std::int64_t>(frame) /
+                                                           static_cast<std::int64_t>(fade_frames));
+                    }
+                }
+            }
+            return *decoded;
+        }, estimate);
+        return await_sound(c, [cache, request = std::move(request), &mx, ch, ticket]() -> Result<vm::WaitUpdate> {
+            if (mx.load_ticket(Bank::Point, ch) != ticket) return vm::WaitUpdate::complete();
+            auto result = cache->poll(request);
+            if (!result) return vm::WaitUpdate::pending();
+            if (!*result) return std::unexpected(result->error());
+            const auto& pcm = **result;
+            auto loaded = mx.load(Bank::Point, ch, pcm, pcm->loop, pcm->loop_start);
+            if (!loaded) return std::unexpected(loaded.error());
+            return vm::WaitUpdate::complete();
+        });
     });
 }
 

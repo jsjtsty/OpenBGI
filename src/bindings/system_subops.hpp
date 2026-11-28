@@ -18,6 +18,9 @@
 
 namespace obgi {
 
+struct SystemState;
+std::filesystem::path script_host_path(const SystemState& state, const std::string& path);
+
 // Engine-wide settings the scripts write at start-up (analysis/子opcode语义表.md, 80:xx / 81:xx / 90:xx / 91:xx
 // "set a global" ops). Most of them only record a value for other subsystems to read later.
 struct SystemState : InputState {
@@ -200,6 +203,10 @@ struct SystemState : InputState {
     std::vector<std::uint32_t> knob_wheel;        // 90:DE / 90:DF: knobs the mouse wheel scrolls, newest first
     std::unordered_map<std::uint32_t, std::uint32_t> key_repeat_options; // 81:10
     std::uint32_t knob_focus = 0;                // the knob being dragged
+    int knob_press_x = 0, knob_press_y = 0;
+    bool knob_moved = false;
+    std::optional<std::array<int, 2>> knob_click;
+    std::uint32_t knob_click_layer = 0;
     std::uint32_t knob_seen_left = 0, knob_seen_right = 0; // presses already looked at
     std::map<std::uint32_t, std::uint32_t> typesetting; // 91:9A: key -> value (analysis/排版引擎.md)
 

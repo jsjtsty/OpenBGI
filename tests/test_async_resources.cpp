@@ -1,4 +1,5 @@
 #include <doctest/doctest.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -188,6 +189,48 @@ TEST_CASE("async audio preserves pause and stop invalidates pending loads") {
         if (!stop) {
             REQUIRE(mixer.start(Bank::Stream, 2)); REQUIRE(mixer.set_paused(Bank::Stream, 2, false));
             std::int16_t output[8]{}; mixer.mix(output, 4); CHECK(output[0] > 10000);
+        }
+    }
+}
+
+TEST_CASE("A0:28 registers sound from VM memory before A0:24 plays it") {
+    for (bool cancel : {false, true}) {
+        Files files;
+        ArcResourceFinder finder(files.path);
+        DecodeQueue queue(0);
+        Mixer mixer;
+        SoundHost host{&mixer, &finder, &queue};
+        vm::SubopRegistry registry;
+        register_audio_subops(registry, host);
+        Programs programs;
+        constexpr auto address = vm::kHeapBase + 0x100;
+        auto code = Code().i(16).i(address).i(1).i(0x8000).i(0x10000).op(0xa0, 0x28)
+                          .i(0x200).i(16).i(0x80).i(0x40).op(0xa0, 0x24).op(9, 2).ret();
+        programs.set(code);
+        vm::Vm machine(programs, registry);
+        auto bytes = sound();
+        REQUIRE(machine.heap.write(address - vm::kHeapBase, bytes.size(), bytes.data()));
+        auto loading = machine.spawn({}, "x", "sound");
+        REQUIRE(loading);
+        REQUIRE(machine.run_frame(0));
+        CHECK((*loading)->wait.kind == vm::WaitObject::Kind::Resource);
+        CHECK(word(machine, 0x200) == 0);
+        CHECK(mixer.state(Bank::Point, 16) == ChannelState::Empty);
+
+        // The decoder owns its bytes even if the original script buffer is reused.
+        std::fill(bytes.begin(), bytes.end(), 0);
+        REQUIRE(machine.heap.write(address - vm::kHeapBase, bytes.size(), bytes.data()));
+        if (cancel) REQUIRE(mixer.stop(Bank::Point, 16));
+        REQUIRE(queue.run_one());
+        REQUIRE(machine.resources_ready(1));
+        CHECK(word(machine, 0x200) == (cancel ? 0u : 1u));
+        CHECK(mixer.state(Bank::Point, 16) == (cancel ? ChannelState::Empty : ChannelState::Playing));
+        if (!cancel) {
+            std::int16_t output[100]{};
+            mixer.mix(output, 50);
+            CHECK(output[0] == 0);
+            CHECK(output[20] == doctest::Approx(1363).epsilon(0.01));
+            CHECK(output[98] == doctest::Approx(6000).epsilon(0.01));
         }
     }
 }

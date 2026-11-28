@@ -79,7 +79,12 @@ std::filesystem::path host_path(const SystemState& s, const std::string& script_
     // the script-provided suffix; decoding the host prefix as CP932 corrupts it.
     const std::string prefix = s.game_dir.string() + "\\";
     const bool in_game = script_path.starts_with(prefix);
-    std::u32string wide = cp932_to_utf32(in_game ? script_path.substr(prefix.size()) : script_path);
+    std::string_view suffix = script_path;
+    if (in_game) {
+        suffix.remove_prefix(prefix.size());
+        while (!suffix.empty() && (suffix.front() == '\\' || suffix.front() == '/')) suffix.remove_prefix(1);
+    }
+    std::u32string wide = script_to_utf32(suffix, s.code_page);
     std::string utf8;
     for (char32_t ch : wide) {
         if (ch == U'\\') ch = U'/';
@@ -151,6 +156,10 @@ std::optional<std::vector<std::uint8_t>> read_whole(const std::filesystem::path&
 constexpr Word kGdbOk = 0, kGdbMissing = 1, kGdbDamaged = 2;
 
 } // namespace
+
+std::filesystem::path script_host_path(const SystemState& state, const std::string& path) {
+    return host_path(state, path);
+}
 
 void register_system_subops(vm::SubopRegistry& r, SystemState& state, ArcResourceFinder& resources) {
     SystemState* s = &state;
@@ -491,6 +500,30 @@ void register_system_subops(vm::SubopRegistry& r, SystemState& state, ArcResourc
     });
     // (prefix, name): deletes a file; only files OpenBGI itself wrote (the data directory) can be removed, the game's
     // own are read-only. Pushes 1 when a file was deleted.
+    // Like MoveFileW, the destination comes first and an existing file is never replaced.
+    add(r, 0x8027, "move file", 2, 1, [s, directory_index](Ctx& c) {
+        const auto source = c.cstring(c.pop());
+        const auto destination = c.cstring(c.pop());
+        if (!c.ok()) return 0;
+        const auto from = host_path(*s, source);
+        const auto to = host_path(*s, destination);
+        auto inside_data_dir = [s](const std::filesystem::path& path) {
+            std::error_code ec;
+            const auto relative = std::filesystem::relative(path, s->data_dir, ec);
+            return !ec && !relative.empty() && *relative.begin() != ".." && relative != ".";
+        };
+        std::error_code ec;
+        if (source.empty() || destination.empty() || s->data_dir.empty() ||
+            !inside_data_dir(from) || !inside_data_dir(to) ||
+            !std::filesystem::is_regular_file(from, ec) || std::filesystem::exists(to, ec) || ec) {
+            c.push(0);
+            return 0;
+        }
+        std::filesystem::rename(from, to, ec);
+        if (!ec) directory_index->clear();
+        c.push(!ec);
+        return 0;
+    });
     add(r, 0x8033, "delete file", 2, 1, [s, directory_index](Ctx& c) {
         directory_index->clear();
         std::string name = c.cstring(c.pop());

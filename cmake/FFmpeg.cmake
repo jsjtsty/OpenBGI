@@ -58,6 +58,7 @@ function(obgi_fetch_ffmpeg)
   string(REPLACE ";" "," demuxers "${image_demuxers}")
   string(REPLACE ";" "," parsers "${OBGI_FFMPEG_PARSERS}")
   list(APPEND args "--enable-decoder=${decoders}" "--enable-demuxer=${demuxers}" "--enable-parser=${parsers}")
+  list(APPEND args "--enable-encoder=bmp,mjpeg,gif,tiff,png")
 
   set(prelude "")
   if(WIN32)

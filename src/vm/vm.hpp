@@ -125,6 +125,14 @@ struct ThreadConfig {
     Word stack_size = 0x400000;
 };
 
+// Related threads share these segments; their allocation and execution
+// boundaries are tracked separately by each thread.
+struct AddressSpace {
+    std::vector<std::uint8_t> program;
+    std::vector<std::uint8_t> stack;
+};
+struct MemoryReservation { Word owner, start, size; };
+
 struct Thread {
     struct Call {
         Word origin, ret;
@@ -134,9 +142,15 @@ struct Thread {
     Word id = 0;
     bool dead = false;
     ThreadConfig config;
-    std::vector<std::uint8_t> program;
+    std::shared_ptr<AddressSpace> address_space = std::make_shared<AddressSpace>();
+    std::vector<std::uint8_t>& program() { return address_space->program; }
+    const std::vector<std::uint8_t>& program() const { return address_space->program; }
     std::vector<Module> modules;
-    std::vector<std::uint8_t> stack; // data/call stack bytes (tag Stack)
+    std::vector<std::uint8_t>& stack() { return address_space->stack; }
+    const std::vector<std::uint8_t>& stack() const { return address_space->stack; }
+    Word program_base = 0, program_limit = 0, stack_base = 0, stack_limit = 0;
+    Word parent_id = 0;
+    std::vector<MemoryReservation> program_children, stack_children;
     std::vector<Word> expr;          // expression stack
     Word depth = 0;                  // current expression stack depth
     Word sp = 0, ip = 0;
@@ -147,6 +161,8 @@ struct Thread {
     std::uint32_t yield_interval_us = 0;
     std::int64_t objects_until = 0; // virtual time at which the timed display-object changes installed by 90:28 finish (80:5C waits)
     std::deque<Word> queue; // inbox (80:48 / 80:4A)
+    Word available_stack_limit() const;
+    Word available_program_limit() const;
 };
 
 class Vm;
@@ -165,6 +181,7 @@ class Ctx {
     void write_bytes(Word addr, const std::uint8_t* data, std::size_t n);
     std::string cstring(Word addr, std::size_t max = 4096);
     void write_cstring(Word addr, std::string_view s);
+    void set_sp(std::int64_t value);
     void suspend(WaitObject wait, std::uint8_t results);
 
     bool ok() const { return !error.has_value(); }
@@ -225,6 +242,7 @@ class Vm {
 
     // Creates a thread and loads arc/name as its first program block.
     Result<Thread*> spawn(const ThreadConfig& cfg, std::string_view arc, std::string_view name);
+    Result<Thread*> spawn_child(Thread& parent, Word expr_slots, Word program_size, Word stack_size, Word entry);
     // Appends a program block to the thread's program area; returns its start offset.
     Result<Word> load_module(Thread& t, std::string_view arc, std::string_view name);
     Result<void> unload_module(Thread& t);

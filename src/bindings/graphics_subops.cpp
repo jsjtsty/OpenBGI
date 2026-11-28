@@ -17,6 +17,7 @@
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
+#include <libavutil/opt.h>
 #include <libswscale/swscale.h>
 }
 
@@ -85,6 +86,43 @@ std::optional<SlotImage> load_external_image(const std::string& path, Word mode)
     return image;
 }
 
+bool save_external_image(const std::filesystem::path& path, Word format, Word quality,
+                         const SlotInfo& info, std::vector<std::uint32_t> pixels) {
+    constexpr AVCodecID codecs[] = {AV_CODEC_ID_BMP, AV_CODEC_ID_MJPEG, AV_CODEC_ID_GIF, AV_CODEC_ID_TIFF, AV_CODEC_ID_PNG};
+    constexpr AVPixelFormat formats[] = {AV_PIX_FMT_BGRA, AV_PIX_FMT_YUVJ444P, AV_PIX_FMT_RGB8, AV_PIX_FMT_RGBA, AV_PIX_FMT_RGBA};
+    if (format >= std::size(codecs) || info.width == 0 || info.height == 0) return false;
+    const AVCodec* codec = avcodec_find_encoder(codecs[format]);
+    if (!codec) return false;
+    auto context = std::unique_ptr<AVCodecContext, void(*)(AVCodecContext*)>(avcodec_alloc_context3(codec), [](AVCodecContext* p) { avcodec_free_context(&p); });
+    if (!context) return false;
+    context->width = info.width; context->height = info.height;
+    context->pix_fmt = formats[format]; context->time_base = {1, 25};
+    if (format == 1) {
+        context->flags |= AV_CODEC_FLAG_QSCALE;
+        context->global_quality = (2 + (100 - std::min<Word>(quality, 100)) * 29 / 100) * FF_QP2LAMBDA;
+    }
+    if (format == 2) av_opt_set_int(context->priv_data, "gifimage", 1, 0);
+    if (avcodec_open2(context.get(), codec, nullptr) < 0) return false;
+    auto frame = std::unique_ptr<AVFrame, void(*)(AVFrame*)>(av_frame_alloc(), [](AVFrame* p) { av_frame_free(&p); });
+    auto packet = std::unique_ptr<AVPacket, void(*)(AVPacket*)>(av_packet_alloc(), [](AVPacket* p) { av_packet_free(&p); });
+    if (!frame || !packet) return false;
+    frame->format = context->pix_fmt; frame->width = context->width; frame->height = context->height;
+    frame->quality = context->global_quality;
+    if (av_frame_get_buffer(frame.get(), 32) < 0) return false;
+    if (info.format == SlotFormat::Bgrx) for (auto& pixel : pixels) pixel |= 0xff000000u;
+    auto scaler = std::unique_ptr<SwsContext, void(*)(SwsContext*)>(sws_getContext(context->width, context->height, AV_PIX_FMT_BGRA, context->width, context->height, context->pix_fmt, SWS_BILINEAR, nullptr, nullptr, nullptr), sws_freeContext);
+    if (!scaler) return false;
+    const std::uint8_t* source[] = {reinterpret_cast<const std::uint8_t*>(pixels.data())};
+    const int stride[] = {context->width * 4};
+    if (sws_scale(scaler.get(), source, stride, 0, context->height, frame->data, frame->linesize) != context->height ||
+        avcodec_send_frame(context.get(), frame.get()) < 0 || avcodec_receive_packet(context.get(), packet.get()) < 0) return false;
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    if (!output) return false;
+    output.write(reinterpret_cast<const char*>(packet->data), packet->size);
+    if (format == 2) output.put('\x3b');
+    return static_cast<bool>(output);
+}
+
 void check(Ctx& c, const Result<void>& r) {
     if (!r) c.fail(r.error().code, r.error().message);
 }
@@ -126,6 +164,20 @@ void register_graphics_subops(vm::SubopRegistry& r, GraphicsHost& host) {
         (*base_sizes)[slot] = {-1, -1};
         auto uploaded = d.upload_slot(slot, image->width, image->height, image->format, image->pixels);
         c.push(uploaded ? 0 : 2);
+        return 0;
+    });
+    add(r, 0x90C5, "save image to file", 4, 1, [&host, &d](Ctx& c) {
+        const Word slot = c.pop(), quality = c.pop(), format = c.pop();
+        const auto name = c.cstring(c.pop());
+        if (!c.ok() || !slot_ok(c, slot)) return 0;
+        const SlotInfo* info = d.slot(slot);
+        if (!info) { c.push(3); return 0; }
+        const auto pixels = d.read_slot(slot);
+        if (!pixels) { c.push(3); return 0; }
+        auto path = host.output_path ? host.output_path(name) : std::filesystem::u8path(utf32_to_script(script_to_utf32(name, host.code_page ? *host.code_page : 932), 65001));
+        const bool saved = save_external_image(path, format, quality, *info, *pixels);
+        if (std::getenv("OBGI_SLOTS")) std::fprintf(stderr, "90:C5 slot %u file %s: %s\n", slot, path.string().c_str(), saved ? "saved" : "failed");
+        c.push(saved ? 0 : 4);
         return 0;
     });
     // ---- image slots ----

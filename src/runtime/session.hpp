@@ -20,6 +20,8 @@ struct SessionOptions {
     std::string driver;
     std::uint32_t width = 1280, height = 720;
     bool window = false, audio_output = true;
+    void* window_scene = nullptr; // optional UIKit scene supplied by the launcher
+    std::filesystem::path input_log;
     bool render_offscreen = false; // exercise presentation in deterministic headless replays
     // Offline runs execute jobs inline: worker completion timing cannot change a replay.
     bool deterministic = true;

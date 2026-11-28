@@ -75,6 +75,14 @@ void register_core_subops(SubopRegistry& r) {
         else c.push((*t)->id);
         return 0;
     });
+    add(r, 0x8144, "create child thread", 4, 1, [](Ctx& c) {
+        const Word entry = c.pop(), stack = c.pop(), program = c.pop(), slots = c.pop();
+        if (!c.ok()) return 0;
+        auto child = c.vm.spawn_child(c.t, slots, program, stack, entry);
+        if (!child) fail_result(c, child.error());
+        else c.push((*child)->id);
+        return 0;
+    });
     // Native 80:45 returns scheduler code 4 immediately, ending only this thread.
     add(r, 0x8045, "exit thread", 0, 0, [](Ctx&) { return static_cast<int>(ExitThread); });
     add(r, 0x8046, "current thread id", 0, 1, [](Ctx& c) {

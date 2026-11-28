@@ -12,6 +12,18 @@ std::string subop_name(std::uint16_t id) {
     return buf;
 }
 
+Word Thread::available_program_limit() const {
+    Word limit = program_limit ? program_limit : config.program_capacity;
+    for (const auto& r : program_children) limit = std::min(limit, r.start);
+    return limit;
+}
+
+Word Thread::available_stack_limit() const {
+    Word limit = stack_limit ? stack_limit : static_cast<Word>(stack().size());
+    for (const auto& r : stack_children) limit = std::min(limit, r.start);
+    return limit;
+}
+
 Result<Word> Vm::load_module(Thread& t, std::string_view arc, std::string_view name) {
     auto block = provider.load(arc, name);
     if (!block) return std::unexpected(block.error());
@@ -20,11 +32,11 @@ Result<Word> Vm::load_module(Thread& t, std::string_view arc, std::string_view n
     Word off = load_u32le(block->data()), n = load_u32le(block->data() + 4);
     if (static_cast<std::uint64_t>(off) + n > block->size())
         return fail(Errc::Format, "truncated program block: " + std::string(name));
-    Word start = t.modules.empty() ? 0 : t.modules.back().start + t.modules.back().size;
-    if (static_cast<std::uint64_t>(start) + n > t.config.program_capacity)
+    Word start = t.modules.empty() ? t.program_base : t.modules.back().start + t.modules.back().size;
+    if (static_cast<std::uint64_t>(start) + n > t.available_program_limit())
         return fail(Errc::Range, "thread program capacity exceeded loading " + std::string(name));
-    if (t.program.size() < static_cast<std::size_t>(start) + n) t.program.resize(static_cast<std::size_t>(start) + n);
-    std::copy_n(block->begin() + off, n, t.program.begin() + start);
+    if (t.program().size() < static_cast<std::size_t>(start) + n) t.program().resize(static_cast<std::size_t>(start) + n);
+    std::copy_n(block->begin() + off, n, t.program().begin() + start);
     t.modules.push_back({start, n, std::string(arc), std::string(name)});
     return start;
 }
@@ -39,13 +51,48 @@ Result<Thread*> Vm::spawn(const ThreadConfig& cfg, std::string_view arc, std::st
     auto t = std::make_unique<Thread>();
     t->id = next_id_;
     t->config = cfg;
-    t->stack.assign(cfg.stack_size, 0);
+    t->program_limit = cfg.program_capacity;
+    t->stack_limit = cfg.stack_size;
+    t->stack().assign(cfg.stack_size, 0);
     t->expr.assign(std::max<Word>(cfg.expr_slots, 1), 0);
     auto start = load_module(*t, arc, name);
     if (!start) return std::unexpected(start.error());
     t->ip = *start;
     ++next_id_;
     threads_.push_back(std::move(t));
+    return threads_.back().get();
+}
+
+Result<Thread*> Vm::spawn_child(Thread& parent, Word expr_slots, Word program_size, Word stack_size, Word entry) {
+    if (!expr_slots || entry >= parent.program().size()) return fail(Errc::Range, "invalid child thread entry or expression stack size");
+    auto reserve = [](Word base, Word limit, Word size, const std::vector<MemoryReservation>& used) -> std::optional<Word> {
+        auto sorted = used;
+        std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.start > b.start; });
+        Word end = limit;
+        for (const auto& r : sorted) {
+            if (end >= size && end - size >= r.start + r.size) return end - size;
+            end = r.start;
+        }
+        if (end >= size && end - size >= base) return end - size;
+        return std::nullopt;
+    };
+    const Word occupied = parent.modules.empty() ? parent.program_base : parent.modules.back().start + parent.modules.back().size;
+    auto code = reserve(occupied, parent.program_limit, program_size, parent.program_children);
+    auto data = reserve(parent.stack_base, parent.stack_limit, stack_size, parent.stack_children);
+    if (!code || !data || *data < parent.sp) return fail(Errc::Range, "insufficient parent memory for child thread");
+    auto child = std::make_unique<Thread>();
+    child->id = next_id_++;
+    child->parent_id = parent.id;
+    child->address_space = parent.address_space;
+    child->program_base = *code; child->program_limit = *code + program_size;
+    child->stack_base = *data; child->stack_limit = *data + stack_size;
+    child->config = {expr_slots, child->program_limit, stack_size};
+    child->expr.assign(expr_slots, 0);
+    child->sp = *data; child->ip = entry;
+    if (parent.program().size() < child->program_limit) parent.program().resize(child->program_limit);
+    parent.program_children.push_back({child->id, *code, program_size});
+    parent.stack_children.push_back({child->id, *data, stack_size});
+    threads_.push_back(std::move(child));
     return threads_.back().get();
 }
 
@@ -81,7 +128,16 @@ void Vm::collect_dead() {
             cancel_wait(*t);
             if (exclusive_thread == t->id) exclusive_thread = 0;
         }
-    std::erase_if(threads_, [](const auto& t) { return t->dead; });
+    std::vector<Word> removable;
+    for (const auto& t : threads_)
+        if (t->dead && t->program_children.empty() && t->stack_children.empty()) removable.push_back(t->id);
+    for (auto& t : threads_) if (t->parent_id && std::find(removable.begin(), removable.end(), t->id) != removable.end()) {
+        for (auto& p : threads_) if (p->id == t->parent_id) {
+            std::erase_if(p->program_children, [&](const auto& r) { return r.owner == t->id; });
+            std::erase_if(p->stack_children, [&](const auto& r) { return r.owner == t->id; });
+        }
+    }
+    std::erase_if(threads_, [&](const auto& t) { return std::find(removable.begin(), removable.end(), t->id) != removable.end(); });
 }
 
 Result<WaitUpdate> Vm::update_wait(Thread& t) {

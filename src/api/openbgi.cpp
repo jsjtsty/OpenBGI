@@ -52,6 +52,10 @@ struct SdlQuitGuard {
 extern "C" {
 
 int obgi_run(int argc, char** argv, char* error, size_t error_size) {
+    return obgi_run_in_window_scene(argc, argv, error, error_size, nullptr);
+}
+
+int obgi_run_in_window_scene(int argc, char** argv, char* error, size_t error_size, void* window_scene) {
     using namespace obgi;
     copy_error("", error, error_size);
 
@@ -113,6 +117,10 @@ int obgi_run(int argc, char** argv, char* error, size_t error_size) {
     if (!shader_dir.empty()) options.shader_dir = path_from_utf8(shader_dir);
     for (const auto& fd : font_dirs) options.font_dirs.push_back(path_from_utf8(fd));
     options.window = window;
+    options.window_scene = window_scene;
+#if defined(SDL_PLATFORM_IOS)
+    if (window && !log_file.empty()) options.input_log = path_from_utf8(log_file);
+#endif
     options.render_offscreen = render_headless;
     options.async_resources = async_resources;
     options.deterministic = !window;

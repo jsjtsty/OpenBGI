@@ -252,7 +252,7 @@ int main(int argc, char** argv) {
             unsigned long ev = 0;
             char path[512] = {};
             if (std::sscanf(dp, "%lu,%511s", &ev, path) == 2 && static_cast<long>(ev) == event_no)
-                std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(t.program.data()), std::streamsize(t.program.size()));
+                std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(t.program().data()), std::streamsize(t.program().size()));
         }
         if (const char* sa = std::getenv("OBGI_STACK_AT")) { // "first,last": the top 12 expression stack values after those sub-opcodes
             unsigned long a = 0, b = 0;
@@ -330,7 +330,12 @@ int main(int argc, char** argv) {
                 std::getline(ss, tok, ',');
                 long at = 0;
                 int down = 0;
-                if (std::sscanf(tok.c_str(), "%ld:%d", &at, &down) == 2 && at <= f) system.left_down = down != 0;
+                if (std::sscanf(tok.c_str(), "%ld:%d", &at, &down) == 2 && at == f) {
+                    auto held = system.input_physical_held;
+                    held[1] = down != 0;
+                    system.set_input_held(held);
+                    system.left_down = system.input_held[1];
+                }
             }
         if (const char* pr = std::getenv("OBGI_PRESS")) // "frame:vk,frame:vk": scripted key presses for headless runs (vk 1 = left mouse button)
             for (std::stringstream ss(pr); ss.good();) {
@@ -484,7 +489,7 @@ int main(int argc, char** argv) {
     if (const char* dp = std::getenv("OBGI_DUMPPROG_END")) // "id,path": that thread's program area after the last frame
         if (const char* comma = std::strchr(dp, ','))
             if (const vm::Thread* th = vm.find(static_cast<vm::Word>(std::strtoul(dp, nullptr, 10))))
-                std::ofstream(comma + 1, std::ios::binary).write(reinterpret_cast<const char*>(th->program.data()), std::streamsize(th->program.size()));
+                std::ofstream(comma + 1, std::ios::binary).write(reinterpret_cast<const char*>(th->program().data()), std::streamsize(th->program().size()));
     if (show_threads || std::getenv("OBGI_THREADS")) // where every live thread is parked at the end
         for (const auto& th_ : vm.threads())
             if (!th_->dead)

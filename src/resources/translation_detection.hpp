@@ -9,6 +9,17 @@
 
 namespace obgi {
 
+inline bool has_senmomo_utf8_patch(ArcResourceFinder& resources) {
+    auto script = resources.read_archive("data01000.arc", "hatfd_000050");
+    if (!script || script->size() < 0x120 ||
+        !std::string_view(reinterpret_cast<const char*>(script->data()), script->size()).starts_with("BurikoCompiledScriptVer1.00"))
+        return false;
+    constexpr std::string_view first = "我和艾尔莎已经同居一个月了。";
+    constexpr std::string_view second = "工作结束后的艾尔莎回来了。";
+    const std::string_view data(reinterpret_cast<const char*>(script->data()), script->size());
+    return data.find(first) != std::string_view::npos && data.find(second) != std::string_view::npos;
+}
+
 // Identify known translated script contents, not a game title or directory name.
 inline bool has_gbk_story_patch(ArcResourceFinder& resources) {
     const auto contains = [](const auto& script, const auto& bytes) {

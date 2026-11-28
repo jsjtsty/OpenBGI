@@ -139,3 +139,15 @@ TEST_CASE("Eustia GBK detection requires both translation signatures") {
     archive(dir.path / "data01000.arc", "aiy00010", script);
     { ArcResourceFinder resources(dir.path); CHECK(has_gbk_story_patch(resources)); }
 }
+
+TEST_CASE("Senmomo UTF-8 detection identifies the patched archive") {
+    Directory dir;
+    std::string script = "BurikoCompiledScriptVer1.00";
+    script.resize(0x120, '\0');
+    script += "我和艾尔莎已经同居一个月了。";
+    archive(dir.path / "data01000.arc", "hatfd_000050", script);
+    { ArcResourceFinder resources(dir.path); CHECK_FALSE(has_senmomo_utf8_patch(resources)); }
+    script += "工作结束后的艾尔莎回来了。";
+    archive(dir.path / "data01000.arc", "hatfd_000050", script);
+    { ArcResourceFinder resources(dir.path); CHECK(has_senmomo_utf8_patch(resources)); }
+}

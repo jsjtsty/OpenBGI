@@ -14,14 +14,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     @MainActor
-    static func setOrientation(_ mask: UIInterfaceOrientationMask) {
+    static func setOrientation(_ mask: UIInterfaceOrientationMask, in scene: UIWindowScene) {
         orientationLock = mask
-        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-            for window in scene.windows {
-                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-            }
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+        for window in scene.windows {
+            window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
         }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
     }
 }
 
@@ -176,15 +174,6 @@ struct OpenBGIiOSApp: App {
             .onChange(of: horizontalSizeClass) { _, sizeClass in
                 if sizeClass == .regular && selection == nil {
                     selection = store.installs.first?.id
-                }
-            }
-            .onChange(of: store.playing) { _, active in
-                if active != nil {
-                    AppDelegate.setOrientation(.landscape)
-                } else {
-                    AppDelegate.setOrientation(
-                        UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
-                    )
                 }
             }
             .onReceive(rescanTimer) { _ in

@@ -24,7 +24,7 @@ struct Reader {
     Word p;
 
     std::uint8_t u8() {
-        if (p >= prog.size()) {
+        if (p >= prog.size() || (c.t.program_limit && p >= c.t.program_limit)) {
             c.fail(Errc::Range, "instruction operand beyond program end");
             return 0;
         }
@@ -158,7 +158,7 @@ constexpr Word kMaxBlock = 0x1000000;
 Result<int> Vm::step(Thread& t) {
     Ctx c(*this, t);
     const Word pc = t.ip;
-    Reader r{c, t.program, pc};
+    Reader r{c, t.program(), pc};
     const std::uint8_t op = r.u8();
     int rc = Continue;
     if (trace_op) trace_op(t, op);
@@ -317,12 +317,11 @@ Result<int> Vm::step(Thread& t) {
         t.ip = r.p;
         Word sp = c.pop();
         if (c.ok()) {
-            if (sp >= t.stack.size()) c.fail(Errc::Range, "frame pointer is outside the thread data area");
-            else t.sp = sp;
+            c.set_sp(sp);
         }
         break;
     }
-    case 0x12: { auto v = r.sleb(); t.ip = r.p; t.sp = static_cast<Word>(t.sp + v); break; }
+    case 0x12: { auto v = r.sleb(); t.ip = r.p; c.set_sp(static_cast<std::int64_t>(t.sp) + v); break; }
     case 0x13: { // signed branch displacement is relative to the opcode address
         const auto delta = s16(r.u16());
         t.ip = pc + static_cast<Word>(static_cast<std::int32_t>(delta));
@@ -349,8 +348,10 @@ Result<int> Vm::step(Thread& t) {
         Word dest = code_target(c, c.pop());
         if (trace_panel_enabled() && ((t.id == 20 && ((pc >= 0xB700 && pc < 0xB900) || (pc >= 0xC2C0 && pc < 0xC340) || (pc >= 0xC500 && pc < 0xC900) || (pc >= 0xEA7E && pc <= 0xEE8D) || (pc >= 0xF00 && pc < 0xF80) || (pc >= 0x19000 && pc < 0x1A100))) || trace_message_writer))
             std::fprintf(stderr, "VM-CALL t%u pc=%X dest=%X depth=%zu ret=%X\n", t.id, pc, dest, t.calls.size(), t.ip);
-        c.write(make_addr(Tag::Stack, t.sp), t.ip, 4);
-        t.sp += 4;
+        const Word old_sp = t.sp;
+        c.set_sp(static_cast<std::int64_t>(old_sp) + 4);
+        if (!c.ok()) break;
+        c.write(make_addr(Tag::Stack, old_sp), t.ip, 4);
         t.calls.push_back({pc, t.ip});
         t.ip = dest;
         break;
@@ -358,7 +359,8 @@ Result<int> Vm::step(Thread& t) {
     case 0x17: {
         t.ip = r.p;
         if (t.calls.empty()) { rc = ExitThread; break; }
-        t.sp -= 4;
+        c.set_sp(static_cast<std::int64_t>(t.sp) - 4);
+        if (!c.ok()) break;
         Word dest = static_cast<Word>(c.read(make_addr(Tag::Stack, t.sp), 4, false));
         Thread::Call call = t.calls.back();
         t.calls.pop_back();
@@ -811,13 +813,15 @@ Result<int> Vm::step(Thread& t) {
         const Word dest = pc + static_cast<Word>(static_cast<std::int32_t>(delta));
         t.ip = r.p;
         if (!c.ok()) break;
-        if (dest == 0 || dest >= t.program.size()) {
+        if (dest == 0 || dest >= t.program().size()) {
             c.fail(Errc::Range, "relative call target outside program");
             break;
         }
-        c.write(make_addr(Tag::Stack, t.sp), t.ip, 4);
+        const Word old_sp = t.sp;
+        c.set_sp(static_cast<std::int64_t>(old_sp) + 4);
         if (!c.ok()) break;
-        t.sp += 4;
+        c.write(make_addr(Tag::Stack, old_sp), t.ip, 4);
+        if (!c.ok()) break;
         t.calls.push_back({pc, t.ip});
         t.ip = dest;
         break;
@@ -828,13 +832,15 @@ Result<int> Vm::step(Thread& t) {
         const unsigned width = width_of(enc >> 30);
         const Word dest = static_cast<Word>(c.read(enc & 0x3fffffff, width, width < 4));
         if (!c.ok()) break;
-        if (dest == 0 || dest >= t.program.size()) {
+        if (dest == 0 || dest >= t.program().size()) {
             c.fail(Errc::Range, "indirect call target outside program");
             break;
         }
-        c.write(make_addr(Tag::Stack, t.sp), t.ip, 4);
+        const Word old_sp = t.sp;
+        c.set_sp(static_cast<std::int64_t>(old_sp) + 4);
         if (!c.ok()) break;
-        t.sp += 4;
+        c.write(make_addr(Tag::Stack, old_sp), t.ip, 4);
+        if (!c.ok()) break;
         t.calls.push_back({pc, t.ip});
         t.ip = dest;
         break;
@@ -900,7 +906,8 @@ Result<int> Vm::step(Thread& t) {
             for (int i = 0; i < 2 && c.ok(); ++i)
                 if (auto u = unload_module(t); !u) c.fail(u.error().code, u.error().message);
             if (!c.ok()) break;
-            t.sp -= 4;
+            c.set_sp(static_cast<std::int64_t>(t.sp) - 4);
+            if (!c.ok()) break;
             Word dest = static_cast<Word>(c.read(make_addr(Tag::Stack, t.sp), 4, false));
             if (t.calls.empty()) { c.fail(Errc::Format, "extension return without call record"); break; }
             Thread::Call call = t.calls.back();
@@ -911,20 +918,22 @@ Result<int> Vm::step(Thread& t) {
             auto [archive, name] = extensions[ext];
             // Mediator: push ip+16; call; ext F8 -- then the target block follows it directly.
             static constexpr std::uint8_t kMediator[16] = {0x06, 0x10, 0x00, 0x16, 0xff, 0xf8};
-            Word start = t.modules.empty() ? 0 : t.modules.back().start + t.modules.back().size;
-            if (static_cast<std::uint64_t>(start) + 16 > t.config.program_capacity) {
+            Word start = t.modules.empty() ? t.program_base : t.modules.back().start + t.modules.back().size;
+            if (static_cast<std::uint64_t>(start) + 16 > t.available_program_limit()) {
                 c.fail(Errc::Range, "program capacity exceeded by extension mediator");
                 break;
             }
-            if (t.program.size() < static_cast<std::size_t>(start) + 16) t.program.resize(static_cast<std::size_t>(start) + 16);
-            std::copy_n(kMediator, 16, t.program.begin() + start);
+            if (t.program().size() < static_cast<std::size_t>(start) + 16) t.program().resize(static_cast<std::size_t>(start) + 16);
+            std::copy_n(kMediator, 16, t.program().begin() + start);
             char hexid[4];
             std::snprintf(hexid, sizeof hexid, "%02X", ext);
             t.modules.push_back({start, 16, "[mediation]", hexid});
             auto target = load_module(t, archive, name);
             if (!target) { c.fail(target.error().code, target.error().message); break; }
-            c.write(make_addr(Tag::Stack, t.sp), t.ip, 4);
-            t.sp += 4;
+            const Word old_sp = t.sp;
+            c.set_sp(static_cast<std::int64_t>(old_sp) + 4);
+            if (!c.ok()) break;
+            c.write(make_addr(Tag::Stack, old_sp), t.ip, 4);
             t.calls.push_back({pc, t.ip});
             t.ip = start;
         } else {

@@ -19,7 +19,7 @@
 #include "vfs/arc.hpp"
 
 #ifndef OPENBGI_VERSION
-#define OPENBGI_VERSION "0.3.0"
+#define OPENBGI_VERSION "0.3.1"
 #endif
 
 namespace {
@@ -180,7 +180,7 @@ int obgi_probe(const char* game_dir, obgi_probe_result* result) {
             display = *detected;
             id = sanitize_id(*detected);
         }
-        if (obgi::has_gbk_story_patch(resources)) result->has_sc_patch = 1;
+        if (obgi::has_senmomo_utf8_patch(resources) || obgi::has_gbk_story_patch(resources)) result->has_sc_patch = 1;
     }
 
     std::string missing_csv;

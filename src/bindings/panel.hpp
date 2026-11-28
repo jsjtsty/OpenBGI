@@ -22,7 +22,7 @@ void panel_set_group(SystemState& state, std::uint32_t id, int group);
 // Once per frame: the buttons follow their window object (place, draw order, transparency, visibility).
 void panel_sync(SystemState& state);
 // Once per frame: pointer hover and left clicks on the current group's buttons become panel events (90:BF).
-void panel_input(SystemState& state);
+void panel_input(SystemState& state, std::optional<std::array<int, 2>> knob_click = {});
 // Stops a controller; preserve_picture leaves its buttons owned by the window without input.
 void panel_stop(SystemState& state, std::uint32_t id, bool preserve_picture = false);
 

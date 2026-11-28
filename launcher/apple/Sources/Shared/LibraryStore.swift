@@ -412,14 +412,11 @@ final class LibraryStore: ObservableObject {
         FileManager.default.createFile(atPath: flag.path, contents: nil)
         let started = Date()
         Task { @MainActor [weak self] in
-            Engine.captureLauncherWindow()
-            await Engine.waitForLandscape()
-            let error = Engine.run(arguments: args, log: log)
+            let error = await Engine.run(arguments: args, log: log)
             try? FileManager.default.removeItem(at: flag)
             guard let self else { return }
             self.playing = nil
             self.update(i.id) { $0.playSeconds += Date().timeIntervalSince(started) }
-            Engine.restoreLauncherWindow()
             if let error { self.lastError = error }
         }
         #else

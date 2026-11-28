@@ -101,6 +101,65 @@ TEST_CASE("unloaded program bytes remain callable until the space is reused") {
     CHECK(t.expr[t.depth - 1] == 7);
 }
 
+TEST_CASE("child threads share memory and reserve reusable parent regions") {
+    Fixture f;
+    Asm root; root.i8(0).ret();
+    f.provider.put("root", root);
+    auto result = f.vm.spawn(small(), "", "root");
+    REQUIRE(result);
+    Thread& parent = **result;
+    auto made = f.vm.spawn_child(parent, 16, 0x100, 0x100, 1);
+    REQUIRE(made);
+    Thread& child = **made;
+    CHECK(child.program_base == 0xff00);
+    CHECK(child.stack_base == 0xf00);
+    CHECK(child.sp == child.stack_base);
+    Ctx child_ctx(f.vm, child);
+    CHECK(child_ctx.read(make_addr(Tag::Program, 1), 1, false) == 0);
+    child_ctx.read(make_addr(Tag::Stack, child.stack_limit), 1, false);
+    CHECK_FALSE(child_ctx.ok());
+    Ctx parent_ctx(f.vm, parent);
+    parent_ctx.set_sp(child.stack_base + 1);
+    CHECK_FALSE(parent_ctx.ok());
+    child.program()[1] = 0x42;
+    CHECK(parent.program()[1] == 0x42);
+    child.stack()[child.stack_base] = 0x73;
+    CHECK(parent.stack()[child.stack_base] == 0x73);
+    auto nested = f.vm.spawn_child(child, 8, 0x20, 0x20, 1);
+    REQUIRE(nested);
+    CHECK((*nested)->program_base == 0xffe0);
+    CHECK((*nested)->stack_base == 0xfe0);
+    child.dead = true;
+    f.vm.collect_dead();
+    CHECK(parent.program_children.size() == 1);
+    (*nested)->dead = true;
+    f.vm.collect_dead();
+    f.vm.collect_dead();
+    CHECK(parent.program_children.empty());
+    auto again = f.vm.spawn_child(parent, 16, 0x100, 0x100, 1);
+    REQUIRE(again);
+    CHECK((*again)->program_base == 0xff00);
+}
+
+TEST_CASE("81:44 creates a child with its own execution state") {
+    Fixture f;
+    Asm root;
+    root.i8(8).i32(0x100).i32(0x100).i8(1).sub(0x81, 0x44).ret();
+    f.provider.put("root", root);
+    auto made = f.vm.spawn(small(), "", "root");
+    REQUIRE(made);
+    Thread& parent = **made;
+    for (int i = 0; i < 5; ++i) REQUIRE(f.vm.step(parent));
+    REQUIRE(parent.depth == 1);
+    Thread* child = f.vm.find(parent.expr[0]);
+    REQUIRE(child != nullptr);
+    CHECK(child->ip == 1);
+    CHECK(child->parent_id == parent.id);
+    CHECK(child->address_space == parent.address_space);
+    CHECK(child->expr.size() == 8);
+    CHECK(child->depth == 0);
+}
+
 TEST_CASE("script heap allocations can extend beyond the first address segment") {
     Fixture f;
     Thread t;
@@ -216,14 +275,14 @@ TEST_CASE("vm multi and fixed immediate pushes") {
     Fixture f;
     Thread t;
     t.expr.resize(16);
-    t.program = {0x03, 0x02, 0x00, 0x7e, 0x80, 0x01, // three SLEB values: 0, -2, 128
+    t.program() = {0x03, 0x02, 0x00, 0x7e, 0x80, 0x01, // three SLEB values: 0, -2, 128
                  0x03, 0x80, 0x80,                   // signed 8-bit -128
                  0x03, 0x81, 0x00, 0x80,             // signed 16-bit -32768
                  0x03, 0x82, 0x78, 0x56, 0x34, 0x12,
                  0x03, 0x83, 0xef, 0xcd, 0xab, 0x89, 0x11, 0x22, 0x33, 0x44,
                  0x03, 0x84}; // reserved mode consumes only the mode byte
     for (int i = 0; i < 6; ++i) REQUIRE(f.vm.step(t).has_value());
-    CHECK(t.ip == t.program.size());
+    CHECK(t.ip == t.program().size());
     REQUIRE(t.depth == 7);
     CHECK(t.expr[0] == 0);
     CHECK(t.expr[1] == 0xfffffffeu);
@@ -252,22 +311,22 @@ TEST_CASE("vm packed immediate store") {
 TEST_CASE("vm stack-relative packed immediate store") {
     Fixture f;
     Thread t;
-    t.stack.resize(0x6000, 0xcc);
+    t.stack().resize(0x6000, 0xcc);
     t.expr.resize(8);
     t.expr[0] = 0x12345678;
     t.depth = 1;
     t.sp = 0x5000;
-    t.program = {0x0e, 0x10, 0x40, 0x79,       // [sp-0x4010] = -2, 16-bit
+    t.program() = {0x0e, 0x10, 0x40, 0x79,       // [sp-0x4010] = -2, 16-bit
                  0x0e, 0x08, 0x00, 0x80, 0x04, // [sp-8] = 128, 8-bit
                  0x0e, 0x04, 0x00, 0x06,       // [sp-4] = 1, 32-bit
                  0x0e, 0x01, 0x00, 0x07};      // [sp-1] = 1, width code 3
     for (int i = 0; i < 4; ++i) REQUIRE(f.vm.step(t).has_value());
-    CHECK(t.stack[0x0ff0] == 0xfe);
-    CHECK(t.stack[0x0ff1] == 0xff);
-    CHECK(t.stack[0x4ff0] == 0xcc); // displacement uses all 16 bits
-    CHECK(t.stack[0x4ff8] == 0x80);
-    CHECK(load_u32le(t.stack.data() + 0x4ffc) == 0x01000001u);
-    CHECK(t.ip == t.program.size());
+    CHECK(t.stack()[0x0ff0] == 0xfe);
+    CHECK(t.stack()[0x0ff1] == 0xff);
+    CHECK(t.stack()[0x4ff0] == 0xcc); // displacement uses all 16 bits
+    CHECK(t.stack()[0x4ff8] == 0x80);
+    CHECK(load_u32le(t.stack().data() + 0x4ffc) == 0x01000001u);
+    CHECK(t.ip == t.program().size());
     CHECK(t.depth == 1);
     CHECK(t.expr[0] == 0x12345678);
 }
@@ -276,7 +335,7 @@ TEST_CASE("vm relative jump uses the opcode address") {
     Fixture f;
     Thread t;
     t.expr.resize(4);
-    t.program = {0x13, 0x05, 0x00, 0, 0, 0x13, 0xfb, 0xff};
+    t.program() = {0x13, 0x05, 0x00, 0, 0, 0x13, 0xfb, 0xff};
     REQUIRE(f.vm.step(t).has_value());
     CHECK(t.ip == 5);
     REQUIRE(f.vm.step(t).has_value());
@@ -287,82 +346,82 @@ TEST_CASE("vm relative jump uses the opcode address") {
 TEST_CASE("vm push several stack-relative values") {
     Fixture f;
     Thread t;
-    t.stack.resize(0x100);
+    t.stack().resize(0x100);
     t.expr.resize(8);
     t.sp = 0x100;
-    t.stack[0xfc] = 0x80;
-    t.stack[0xfa] = 0xfe; t.stack[0xfb] = 0xff;
-    t.stack[0xf8] = 0x34; t.stack[0xf9] = 0x12;
-    t.program = {0xe3, 0x02, 0x04, 0x00, 0x06, 0x40, 0x08, 0x80};
+    t.stack()[0xfc] = 0x80;
+    t.stack()[0xfa] = 0xfe; t.stack()[0xfb] = 0xff;
+    t.stack()[0xf8] = 0x34; t.stack()[0xf9] = 0x12;
+    t.program() = {0xe3, 0x02, 0x04, 0x00, 0x06, 0x40, 0x08, 0x80};
     REQUIRE(f.vm.step(t).has_value());
     REQUIRE(t.depth == 3);
     CHECK(t.expr[0] == 0xffffff80u);
     CHECK(t.expr[1] == 0xfffffffeu);
     CHECK(t.expr[2] == 0xfffe1234u);
-    CHECK(t.ip == t.program.size());
+    CHECK(t.ip == t.program().size());
 }
 
 TEST_CASE("vm load through local address plus packed displacement") {
     Fixture f;
     Thread t;
-    t.stack.resize(0x100);
+    t.stack().resize(0x100);
     t.expr.resize(8);
     t.sp = 0x100;
-    t.stack[0xfc] = 0x00; t.stack[0xfd] = 0x01; // 32-bit base = 0x100
+    t.stack()[0xfc] = 0x00; t.stack()[0xfd] = 0x01; // 32-bit base = 0x100
     const std::uint8_t values[] = {0x80, 0xfe, 0xff};
     REQUIRE(f.vm.global.write(0xfe, sizeof values, values));
-    t.program = {0xe4, 0x04, 0x80, 0x78, // signed 8-bit [0x100 - 2]
+    t.program() = {0xe4, 0x04, 0x80, 0x78, // signed 8-bit [0x100 - 2]
                  0xe4, 0x04, 0x80, 0x7d}; // signed 16-bit [0x100 - 1]
     REQUIRE(f.vm.step(t).has_value());
     REQUIRE(f.vm.step(t).has_value());
     REQUIRE(t.depth == 2);
     CHECK(t.expr[0] == 0xffffff80u);
     CHECK(t.expr[1] == 0xfffffffeu);
-    CHECK(t.ip == t.program.size());
+    CHECK(t.ip == t.program().size());
 }
 
 TEST_CASE("vm load through base plus scaled local") {
     Fixture f;
     Thread t;
-    t.stack.resize(0x100);
+    t.stack().resize(0x100);
     t.expr.resize(8);
     t.sp = 0x100;
-    t.stack[0xfc] = 0xfe; // signed index -2
+    t.stack()[0xfc] = 0xfe; // signed index -2
     const std::uint8_t value[] = {0x34, 0x80};
     REQUIRE(f.vm.global.write(0xf8, sizeof value, value));
     t.expr[0] = 0x100; t.depth = 1;
-    t.program = {0xe5, 0x04, 0x00, 0x11}; // [base + (-2)*4], signed 16-bit
+    t.program() = {0xe5, 0x04, 0x00, 0x11}; // [base + (-2)*4], signed 16-bit
     REQUIRE(f.vm.step(t).has_value());
     CHECK(t.depth == 1);
     CHECK(t.expr[0] == 0xffff8034u);
-    CHECK(t.ip == t.program.size());
+    CHECK(t.ip == t.program().size());
 }
 
 TEST_CASE("vm store base plus scaled local") {
     Fixture f;
     Thread t;
-    t.stack.resize(0x100);
+    t.stack().resize(0x100);
     t.expr.resize(8);
     t.sp = 0x100;
-    t.stack[0xfe] = 0xfe; t.stack[0xff] = 0xff; // signed index -2
+    t.stack()[0xfe] = 0xfe; t.stack()[0xff] = 0xff; // signed index -2
     t.expr[0] = 0x100; t.expr[1] = 0x1000; t.depth = 2;
-    t.program = {0xe7, 0x02, 0x40, 0x12}; // store 0x1000 + (-2)*4 as a dword
+    t.program() = {0xe7, 0x02, 0x40, 0x12}; // store 0x1000 + (-2)*4 as a dword
     REQUIRE(f.vm.step(t).has_value());
     CHECK(g32(f.vm, 0x100) == 0xff8);
     CHECK(t.depth == 0);
-    CHECK(t.ip == t.program.size());
+    CHECK(t.ip == t.program().size());
 }
 
 TEST_CASE("vm store local plus packed immediate") {
     Fixture f;
     Thread t;
-    t.stack.resize(0x100);
+    t.stack().resize(0x100);
     t.expr.resize(8);
     t.sp = 0x100;
-    t.stack[0xfc] = 0xfb; // signed 8-bit -5
-    t.stack[0xfa] = 0; t.stack[0xfb] = 0x80; // signed 16-bit -32768
-    for (unsigned i = 0xf0; i < 0xf4; ++i) t.stack[i] = 0xff;
-    t.program = {0xe6, 0x04, 0x00, 0x0e, // 32-bit destination: -5 + 3
+    t.stack()[0xfc] = 0xfb; // signed 8-bit -5
+    t.stack()[0xfa] = 0; t.stack()[0xfb] = 0x80; // signed 16-bit -32768
+    for (unsigned i = 0xf0; i < 0xf4; ++i) t.stack()[i] = 0xff;
+    t.program() = {0xe6, 0x04, 0x00, 0x0e, // 32-bit destination: -5 + 3
                  0xe6, 0x06, 0x40, 0x75, // 16-bit destination: -32768 - 3
                  0xe6, 0x10, 0x80, 0x06}; // 32-bit destination: 0xffffffff + 1
     t.expr[0] = 0x100; t.depth = 1;
@@ -375,7 +434,7 @@ TEST_CASE("vm store local plus packed immediate") {
     CHECK(g32(f.vm, 0x104) == 0x7ffdu);
     CHECK(g32(f.vm, 0x108) == 0);
     CHECK(t.depth == 0);
-    CHECK(t.ip == t.program.size());
+    CHECK(t.ip == t.program().size());
 }
 
 TEST_CASE("vm signed ops, division by zero and shifts") {
@@ -428,7 +487,7 @@ TEST_CASE("vm 37 compares a stack value with a signed immediate and branches") {
         Fixture f;
         Thread t;
         t.expr = {test.value, 0}; t.depth = 1;
-        t.program = {0, 0, 0x37, test.mode, 8, 0, test.immediate, 0, 0, 0, 0};
+        t.program() = {0, 0, 0x37, test.mode, 8, 0, test.immediate, 0, 0, 0, 0};
         t.ip = 2;
         REQUIRE(f.vm.step(t));
         CHECK(t.depth == 0);
@@ -438,7 +497,7 @@ TEST_CASE("vm 37 compares a stack value with a signed immediate and branches") {
     Fixture f;
     Thread t;
     t.expr = {0x129a0a, 0}; t.depth = 1;
-    t.program = {0x37, 0x04, 0x0f, 0, 0x80, 0x80, 0x80, 0x01};
+    t.program() = {0x37, 0x04, 0x0f, 0, 0x80, 0x80, 0x80, 0x01};
     REQUIRE(f.vm.step(t));
     CHECK(t.ip == 15);
     CHECK(t.depth == 0);
@@ -448,7 +507,7 @@ TEST_CASE("vm immediate comparison and arithmetic stores") {
     Fixture f;
     Thread t;
     t.expr.resize(8);
-    t.program = {0x36, 6, 3,             // 6 & 3 = 2 (not booleanized)
+    t.program() = {0x36, 6, 3,             // 6 & 3 = 2 (not booleanized)
                  0x3f, 0x83, 8,          // signed division, 32-bit output
                  0x3e, 0x61,             // comparison !=, 16-bit output
                  0x3f, 0x03, 0};         // division by zero, 8-bit output
@@ -484,8 +543,8 @@ TEST_CASE("vm call and return use the data stack") {
 TEST_CASE("vm EE relative call returns after its operand") {
     Fixture f;
     Thread t;
-    t.expr.resize(8); t.stack.resize(32);
-    t.program = {0, 0xee, 5, 0, 0, 0, 0x17};
+    t.expr.resize(8); t.stack().resize(32);
+    t.program() = {0, 0xee, 5, 0, 0, 0, 0x17};
     t.ip = 1;
     REQUIRE(f.vm.step(t));
     CHECK(t.ip == 6); CHECK(t.sp == 4); REQUIRE(t.calls.size() == 1);
@@ -497,7 +556,7 @@ TEST_CASE("vm EC copies an immediate length including overlapping regions") {
     Fixture f;
     Thread t;
     t.expr = {0x102, 0x100}; t.depth = 2;
-    t.program = {0xec, 4};
+    t.program() = {0xec, 4};
     const std::uint8_t source[] = {1, 2, 3, 4, 5, 6};
     REQUIRE(f.vm.global.write(0x100, sizeof source, source));
     REQUIRE(f.vm.step(t));
@@ -511,9 +570,9 @@ TEST_CASE("vm EC copies an immediate length including overlapping regions") {
 TEST_CASE("vm ED copies an immediate length from the data stack") {
     Fixture f;
     Thread t;
-    t.expr = {0x100}; t.depth = 1; t.stack.resize(32); t.sp = 16;
-    t.stack[12] = 0xaa; t.stack[13] = 0xbb; t.stack[14] = 0xcc;
-    t.program = {0xed, 4, 0, 3};
+    t.expr = {0x100}; t.depth = 1; t.stack().resize(32); t.sp = 16;
+    t.stack()[12] = 0xaa; t.stack()[13] = 0xbb; t.stack()[14] = 0xcc;
+    t.program() = {0xed, 4, 0, 3};
     REQUIRE(f.vm.step(t));
     CHECK(g32(f.vm, 0x100) == 0xccbbaa);
     CHECK(t.depth == 0); CHECK(t.ip == 4);
@@ -522,8 +581,8 @@ TEST_CASE("vm ED copies an immediate length from the data stack") {
 TEST_CASE("vm EF calls a target loaded through a packed address") {
     Fixture f;
     Thread t;
-    t.expr.resize(8); t.stack.resize(32);
-    t.program = {0, 0xef, 0x00, 0x01, 0, 0x80, 0, 0x17};
+    t.expr.resize(8); t.stack().resize(32);
+    t.program() = {0, 0xef, 0x00, 0x01, 0, 0x80, 0, 0x17};
     t.ip = 1;
     const std::uint8_t target[] = {7, 0, 0, 0};
     REQUIRE(f.vm.global.write(0x100, sizeof target, target));

@@ -873,8 +873,12 @@ void advance_motions(SystemState& state, Display& display, std::int64_t now_ms) 
     }
     for (auto& task : state.per_frame) task(now_ms);
     panel_sync(state);
-    panel_input(state);
+    // Let the script consume the release message before forwarding a stationary click.
+    std::optional<std::array<int, 2>> knob_click;
+    if (state.mouse_layers.empty() || state.mouse_layers.front() <= state.knob_click_layer)
+        knob_click = std::exchange(state.knob_click, std::nullopt);
     knob_input(state);
+    panel_input(state, knob_click);
 }
 
 void register_plane_subops(vm::SubopRegistry& r, SystemState& state, Display* display) {

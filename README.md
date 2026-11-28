@@ -1,8 +1,31 @@
 # OpenBGI
 
-C++23 的 BGI 兼容运行时。主要开发和验证使用《巧可甜恋 2》和《巧可甜恋 3》；其他游戏和引擎代际尚未完整验证。
+C++23 的 BGI（Ethornell / BURIKO）兼容运行时与多平台启动器，支持 Windows、macOS、Linux、iOS / iPadOS 与 Android。
 
-## 构建与运行
+## 支持与已验证游戏
+
+目前支持 `PackFile`（v1）与 `BURIKO ARC20`（v2）两种归档格式，主要开发和验证游戏如下：
+
+| 游戏 | 状态 | 备注 |
+| --- | --- | --- |
+| 《巧可甜恋》（*Amairo Chocolate*） | 已验证可启动游玩 | 含中文版 |
+| 《巧可甜恋 2》（*Amairo Chocolate 2*） | 已验证可启动游玩 | 主要开发与回归基线 |
+| 《巧可甜恋 3》（*Amairo Chocolate 3*） | 已验证可启动游玩 | 桌面端与移动端均已运行验证 |
+| 《宝石心学院》（*Jewelry Hearts Academia*） | 已验证可启动游玩 | 含中文版 |
+| 《宝石心学院 2》（*Jewelry Nights Arcadia*） | 已验证可启动游玩 | — |
+| 《樱色之云＊绯色之恋》 | 已验证可启动游玩 | — |
+| 《秽翼的尤斯蒂娅》（*Aiyoku no Eustia*） | 已验证可启动游玩 | 支持早期 `PackFile` 归档、原生输入框（`B0:20..2A`）、文字特效与等待点击闪烁指示器等 |
+| 《千之刃涛、桃花染之皇姬 -花あかり-》（SenmomoFD） | 已验证可启动游玩 | 原版与简中补丁版（`-SC`）均已验证 |
+
+> 其他 BGI / Ethornell 游戏和引擎代际仍在持续适配与验证中。
+
+## 多平台启动器构建
+
+- **macOS（SwiftUI + Metal）**：`./macos/build-launcher.sh`（或 `./macos/make-dmg.sh` 打包 DMG）
+- **iOS / iPadOS（SwiftUI + Metal）**：`./ios/build-launcher.sh`（适配 iPadOS 分栏侧边栏布局，游戏运行时自动锁定横屏）
+- **Android（Jetpack Compose + Vulkan）**：`./android/build-apk.sh`（生成 `arm64-v8a` Release APK）
+
+## 命令行构建与运行
 
 需要 CMake 3.28+ 和支持 C++23 的编译器。完整运行时还会构建 SDL3、FreeType、FFmpeg 和着色器工具。
 
@@ -62,5 +85,6 @@ ctest --preset windows-core-debug
 - `bindings/`：脚本适配层；部分历史窗口/特效逻辑仍在逐步迁移。
 - `render/`、`audio/`、`video/`：设备后端及媒体算法。
 - `formats/`：不依赖平台的格式处理。
+- `launcher/`、`macos/`、`ios/`、`android/`：各平台图形化启动器与打包脚本。
 
 详细改动和验证边界见 [重构实施记录](analysis/重构实施记录.md)。原版行为证据和仍未知的兼容语义在 `analysis/` 中。

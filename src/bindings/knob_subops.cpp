@@ -96,12 +96,14 @@ std::int32_t dragged(std::int32_t pointer, std::int32_t grab, std::int32_t base,
     return static_cast<std::int32_t>(((std::int64_t{half} + px) << 16) / step_size(track, thumb, steps));
 }
 
-bool hit(const SystemState& s, const Knob& k) {
+bool hit(const SystemState& s, const Knob& k, int x, int y) {
     if (!s.display) return false;
     Sprite* sp = s.display->find_sprite(k.target);
-    if (!sp || !sp->visible || !k.enabled) return false;
+    if (!sp || !sp->is_shown() || !k.enabled) return false;
+    const auto layer = (sp->priority << 20) | 0xFFFFFu;
+    if (!s.mouse_layers.empty() && layer < s.mouse_layers.front()) return false;
     const auto [w, h] = thumb_size(s, k);
-    return s.mouse_x >= sp->x && s.mouse_x < sp->x + w && s.mouse_y >= sp->y && s.mouse_y < sp->y + h;
+    return x >= sp->x && x < sp->x + w && y >= sp->y && y < sp->y + h;
 }
 
 // Knob handles, highest object priority first (the one drawn on top wins a click).
@@ -145,27 +147,44 @@ void knob_input(SystemState& s) {
     }
     if (s.input_counts[1] != s.knob_seen_left) {
         s.knob_seen_left = s.input_counts[1];
+        s.knob_click.reset();
+        const int x = s.click_position_valid ? s.click_x : s.mouse_x;
+        const int y = s.click_position_valid ? s.click_y : s.mouse_y;
         for (Word h : by_priority(s))
-            if (hit(s, s.knobs.at(h))) {
+            if (s.left_down && s.input_enabled && hit(s, s.knobs.at(h), x, y) && consume_input_trigger(s, 1)) {
                 Knob& k = s.knobs.at(h);
                 s.knob_focus = h;
                 Sprite* sp = s.display->find_sprite(k.target);
-                k.grab_x = k.enabled ? s.mouse_x - sp->x : 0;
-                k.grab_y = k.enabled ? s.mouse_y - sp->y : 0;
+                s.knob_click_layer = s.mouse_layers.empty() ? 0 : s.mouse_layers.front();
+                k.grab_x = x - sp->x;
+                k.grab_y = y - sp->y;
+                s.knob_press_x = x;
+                s.knob_press_y = y;
+                s.knob_moved = false;
+                s.event_queue.push_back({0x1000, h, 0});
+                if (std::getenv("OBGI_DBGKNOB")) std::fprintf(stderr, "knob %X capture at %d,%d\n", h, x, y);
                 break;
             }
     }
     if (s.input_counts[2] != s.knob_seen_right) {
         s.knob_seen_right = s.input_counts[2];
         for (Word h : by_priority(s))
-            if (hit(s, s.knobs.at(h))) {
+            if (hit(s, s.knobs.at(h), s.mouse_x, s.mouse_y)) {
                 s.knobs.at(h).flagged = true;
                 break;
             }
     }
     if (s.knob_focus) {
         auto it = s.knobs.find(s.knob_focus);
+        if (std::abs(s.mouse_x - s.knob_press_x) > 4 || std::abs(s.mouse_y - s.knob_press_y) > 4)
+            s.knob_moved = true;
         if (it == s.knobs.end() || !s.left_down) {
+            if (it != s.knobs.end()) {
+                s.event_queue.push_back({0x1001, s.knob_focus, 0});
+                if (!s.knob_moved && s.input_enabled)
+                    s.knob_click = std::array{s.mouse_x, s.mouse_y};
+                if (std::getenv("OBGI_DBGKNOB")) std::fprintf(stderr, "knob %X released at %d,%d\n", s.knob_focus, s.mouse_x, s.mouse_y);
+            }
             s.knob_focus = 0;
             return;
         }

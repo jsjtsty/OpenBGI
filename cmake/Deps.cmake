@@ -17,10 +17,13 @@ function(obgi_fetch_sdl3)
   set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
   set(SDL_TESTS OFF CACHE BOOL "" FORCE)
   set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+  find_package(Git REQUIRED)
   FetchContent_Declare(SDL3
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
     GIT_TAG release-3.4.20
-    GIT_SHALLOW TRUE)
+    GIT_SHALLOW TRUE
+    PATCH_COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+      -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PatchSDL.cmake")
   FetchContent_MakeAvailable(SDL3)
 endfunction()
 

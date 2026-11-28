@@ -171,6 +171,28 @@ TEST_CASE("resource existence sees game and redirected data files change immedia
     check(0x310, false);
 }
 
+TEST_CASE("moving a save resolves doubled separators and preserves an occupied destination") {
+    Rig rig(false);
+    rig.state.game_dir = rig.data / "game";
+    std::filesystem::create_directories(rig.data / "UserData");
+    const auto source = rig.data / "UserData/source.sud";
+    const auto destination = rig.data / "UserData/destination.sud";
+    { std::ofstream file(source); file << "source"; }
+    { std::ofstream file(destination); file << "destination"; }
+    rig.put(0x100, rig.state.game_dir.string() + "\\\\UserData\\source.sud");
+    rig.put(0x200, rig.state.game_dir.string() + "\\\\UserData\\destination.sud");
+    const auto move = [&](vm::Word result) {
+        REQUIRE(rig.run(Asm().i32(result).i32(0x200).i32(0x100).sub(0x80, 0x27).store32().ret()));
+        return rig.mem(result, 4)[0];
+    };
+    CHECK(move(0x300) == 0);
+    CHECK(std::filesystem::file_size(destination) == 11);
+    REQUIRE(std::filesystem::remove(destination));
+    CHECK(move(0x304) == 1);
+    CHECK_FALSE(std::filesystem::exists(source));
+    CHECK(std::filesystem::file_size(destination) == 6);
+}
+
 TEST_CASE("file size resolves original Windows-style paths and redirected overrides") {
     Rig rig(false);
     rig.state.game_dir = rig.data / "游戏";

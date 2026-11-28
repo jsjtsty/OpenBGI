@@ -73,3 +73,5 @@
 "Resource Format Version" = "资源格式版本";
 
 "Select a Game" = "选择一个游戏";
+"The game could not find the active launcher window." = "找不到当前的启动器窗口，无法启动游戏。";
+"Rotate the device to landscape and try starting the game again." = "请将设备转到横屏后重新启动游戏。";
