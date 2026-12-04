@@ -79,10 +79,6 @@ struct Renderer::Impl {
     bool two_finger_tap_candidate = false;
     float two_finger_scroll_accum = 0.0f;
     bool long_press_skip_held = false;
-#if defined(SDL_PLATFORM_IOS)
-    std::ofstream input_log;
-    unsigned touch_samples = 0, synthetic_samples = 0, window_samples = 0;
-#endif
 
     ~Impl() {
         if (pipeline) SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
@@ -227,17 +223,6 @@ Result<std::unique_ptr<Renderer>> Renderer::create(const RendererOptions& option
                                     SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
         }
         if (!m.window) return std::unexpected(sdl_error("SDL_CreateWindow"));
-#if defined(SDL_PLATFORM_IOS)
-        if (!options.input_log.empty()) {
-            m.input_log.open(options.input_log, std::ios::app);
-            int w = 0, h = 0, pw = 0, ph = 0;
-            SDL_GetWindowSize(m.window, &w, &h);
-            SDL_GetWindowSizeInPixels(m.window, &pw, &ph);
-            m.input_log << "[input] window=" << SDL_GetWindowID(m.window)
-                        << " size=" << w << 'x' << h << " pixels=" << pw << 'x' << ph
-                        << " focus=" << (SDL_GetMouseFocus() == m.window) << std::endl;
-        }
-#endif
         if (!SDL_ClaimWindowForGPUDevice(m.device, m.window)) return std::unexpected(sdl_error("claim window"));
         m.target_format = SDL_GetGPUSwapchainTextureFormat(m.device, m.window);
     }
@@ -464,16 +449,6 @@ bool Renderer::poll_events() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) { alive = false; if (std::getenv("OBGI_DBGWIN")) std::fprintf(stderr, "window event %u\n", e.type); }
-#if defined(SDL_PLATFORM_IOS)
-        if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
-            e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
-            if (impl_->input_log && impl_->window_samples < 16) {
-                ++impl_->window_samples;
-                impl_->input_log << "[input] window event=" << e.type << " window=" << e.window.windowID
-                                 << " data=" << e.window.data1 << ',' << e.window.data2 << std::endl;
-            }
-        }
-#endif
         if (e.type == SDL_EVENT_TEXT_INPUT) {
             if (impl_->text_input_active && e.text.text && *e.text.text) {
                 impl_->text_inputs.emplace_back(e.text.text);
@@ -526,16 +501,6 @@ bool Renderer::poll_events() {
                 impl_->mouse_x = int((mx * pw / ww - (pw - lw * scale) * 0.5f) / scale);
                 impl_->mouse_y = int((my * ph / wh - (ph - lh * scale) * 0.5f) / scale);
             }
-#if defined(SDL_PLATFORM_IOS)
-            if (impl_->input_log && impl_->synthetic_samples < 24 &&
-                (motion ? e.motion.which : e.button.which) == SDL_TOUCH_MOUSEID) {
-                ++impl_->synthetic_samples;
-                impl_->input_log << "[input] synthetic mouse event=" << e.type
-                                 << " window=" << (motion ? e.motion.windowID : e.button.windowID)
-                                 << " position=" << mx << ',' << my
-                                 << " canvas=" << impl_->mouse_x << ',' << impl_->mouse_y << std::endl;
-            }
-#endif
         }
         if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
             const std::uint32_t vk = mouse_virtual_key(e.button.button);
@@ -551,16 +516,6 @@ bool Renderer::poll_events() {
                 impl_->wheel_events.push_back(step);
             }
         }
-#if defined(SDL_PLATFORM_IOS)
-        if (impl_->input_log && impl_->touch_samples < 24 &&
-            (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION ||
-             e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED)) {
-            ++impl_->touch_samples;
-            const auto& touch = e.tfinger;
-            impl_->input_log << "[input] finger event=" << e.type << " window=" << touch.windowID
-                             << " normalized=" << touch.x << ',' << touch.y << std::endl;
-        }
-#endif
         if (e.type == SDL_EVENT_FINGER_DOWN) {
             const Uint64 now = SDL_GetTicks();
             impl_->active_fingers.push_back({e.tfinger.fingerID, e.tfinger.x, e.tfinger.y, e.tfinger.x, e.tfinger.y, now, false});

@@ -2,6 +2,12 @@
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+
+extern "C" {
+#include <libavutil/avutil.h>
+}
 #include <SDL3/SDL_main.h>
 
 #include <algorithm>
@@ -52,6 +58,25 @@ void log_run_error(std::string_view log_file, const std::string& message) {
     if (log_file.empty()) return;
     std::ofstream log(path_from_utf8(log_file), std::ios::app);
     if (log) log << "ERROR: " << message << '\n';
+}
+
+void log_run_startup(std::string_view log_file, obgi::EngineSession& session, bool to_stderr) {
+    const int sdl_ver = SDL_GetVersion();
+    const char* gpu = session.renderer().driver_name();
+    const std::string line =
+        "OpenBGI " OPENBGI_VERSION
+        " | SDL " + std::to_string(SDL_VERSIONNUM_MAJOR(sdl_ver)) + "." +
+        std::to_string(SDL_VERSIONNUM_MINOR(sdl_ver)) + "." +
+        std::to_string(SDL_VERSIONNUM_MICRO(sdl_ver)) +
+        " (" + (gpu ? gpu : "unknown") + ")"
+        " | FFmpeg " + av_version_info() +
+        " | FreeType " + std::to_string(FREETYPE_MAJOR) + "." +
+        std::to_string(FREETYPE_MINOR) + "." + std::to_string(FREETYPE_PATCH);
+    if (!log_file.empty()) {
+        std::ofstream log(path_from_utf8(log_file), std::ios::app);
+        if (log) log << line << '\n';
+    }
+    if (to_stderr) std::fprintf(stderr, "%s\n", line.c_str());
 }
 
 #if defined(SDL_PLATFORM_IOS)
@@ -164,9 +189,6 @@ int run_game(int argc, char** argv, char* error, size_t error_size, void* window
     for (const auto& fd : font_dirs) options.font_dirs.push_back(path_from_utf8(fd));
     options.window = window;
     options.window_scene = window_scene;
-#if defined(SDL_PLATFORM_IOS)
-    if (window && !log_file.empty()) options.input_log = path_from_utf8(log_file);
-#endif
     options.render_offscreen = render_headless;
     options.async_resources = async_resources;
     options.deterministic = !window;
@@ -175,6 +197,7 @@ int run_game(int argc, char** argv, char* error, size_t error_size, void* window
     auto created = EngineSession::create(std::move(options));
     if (!created) return fail_run(created.error().message);
     std::unique_ptr<EngineSession> session = std::move(*created);
+    log_run_startup(log_file, *session, !launcher_mode && window);
 
     if (auto boot = session->boot(entry_arc, entry_name); !boot) {
         std::string msg = boot.error().message;

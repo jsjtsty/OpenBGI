@@ -42,6 +42,93 @@ bool slot_ok(Ctx& c, Word id) {
     return c.ok();
 }
 
+// Separable area-averaging when downscaling and bilinear when upscaling, preventing
+// subsampling aliasing on large shrinks such as 1280x720 -> 203x114 save thumbnails.
+std::vector<std::uint32_t> resample_smooth(const std::vector<std::uint32_t>& src, std::uint32_t sw, std::uint32_t sh,
+                                           std::uint32_t dw, std::uint32_t dh) {
+    if (sw == dw && sh == dh) return src;
+    std::vector<double> tmp(std::size_t{sh} * dw * 4, 0.0);
+    for (std::uint32_t x = 0; x < dw; ++x) {
+        if (dw < sw) {
+            const double x0 = double(x) * sw / dw;
+            const double x1 = double(x + 1) * sw / dw;
+            const auto s_start = static_cast<std::uint32_t>(std::floor(x0));
+            const auto s_end = std::min(sw - 1, static_cast<std::uint32_t>(std::ceil(x1)) - 1);
+            const double inv = 1.0 / (x1 - x0);
+            for (std::uint32_t y = 0; y < sh; ++y) {
+                double acc[4] = {};
+                const std::uint32_t* row = &src[std::size_t{y} * sw];
+                for (std::uint32_t sx = s_start; sx <= s_end; ++sx) {
+                    const double w = std::min(double(sx + 1), x1) - std::max(double(sx), x0);
+                    const std::uint32_t px = row[sx];
+                    for (int ch = 0; ch < 4; ++ch) acc[ch] += double((px >> (ch * 8)) & 0xFFu) * w;
+                }
+                double* dst = &tmp[(std::size_t{y} * dw + x) * 4];
+                for (int ch = 0; ch < 4; ++ch) dst[ch] = acc[ch] * inv;
+            }
+        } else {
+            const double fx = (double(x) + 0.5) * sw / dw - 0.5;
+            const auto x0 = static_cast<std::int64_t>(std::floor(fx));
+            const double ax = fx - double(x0);
+            const auto sx0 = static_cast<std::uint32_t>(std::clamp<std::int64_t>(x0, 0, sw - 1));
+            const auto sx1 = static_cast<std::uint32_t>(std::clamp<std::int64_t>(x0 + 1, 0, sw - 1));
+            for (std::uint32_t y = 0; y < sh; ++y) {
+                const std::uint32_t p0 = src[std::size_t{y} * sw + sx0];
+                const std::uint32_t p1 = src[std::size_t{y} * sw + sx1];
+                double* dst = &tmp[(std::size_t{y} * dw + x) * 4];
+                for (int ch = 0; ch < 4; ++ch) {
+                    const double c0 = double((p0 >> (ch * 8)) & 0xFFu);
+                    const double c1 = double((p1 >> (ch * 8)) & 0xFFu);
+                    dst[ch] = c0 * (1.0 - ax) + c1 * ax;
+                }
+            }
+        }
+    }
+
+    std::vector<std::uint32_t> out(std::size_t{dh} * dw, 0);
+    for (std::uint32_t y = 0; y < dh; ++y) {
+        if (dh < sh) {
+            const double y0 = double(y) * sh / dh;
+            const double y1 = double(y + 1) * sh / dh;
+            const auto s_start = static_cast<std::uint32_t>(std::floor(y0));
+            const auto s_end = std::min(sh - 1, static_cast<std::uint32_t>(std::ceil(y1)) - 1);
+            const double inv = 1.0 / (y1 - y0);
+            for (std::uint32_t x = 0; x < dw; ++x) {
+                double acc[4] = {};
+                for (std::uint32_t sy = s_start; sy <= s_end; ++sy) {
+                    const double w = std::min(double(sy + 1), y1) - std::max(double(sy), y0);
+                    const double* src_px = &tmp[(std::size_t{sy} * dw + x) * 4];
+                    for (int ch = 0; ch < 4; ++ch) acc[ch] += src_px[ch] * w;
+                }
+                std::uint32_t v = 0;
+                for (int ch = 0; ch < 4; ++ch) {
+                    const auto c = static_cast<std::uint32_t>(std::clamp(std::lround(acc[ch] * inv), 0l, 255l));
+                    v |= c << (ch * 8);
+                }
+                out[std::size_t{y} * dw + x] = v;
+            }
+        } else {
+            const double fy = (double(y) + 0.5) * sh / dh - 0.5;
+            const auto y0 = static_cast<std::int64_t>(std::floor(fy));
+            const double ay = fy - double(y0);
+            const auto sy0 = static_cast<std::uint32_t>(std::clamp<std::int64_t>(y0, 0, sh - 1));
+            const auto sy1 = static_cast<std::uint32_t>(std::clamp<std::int64_t>(y0 + 1, 0, sh - 1));
+            for (std::uint32_t x = 0; x < dw; ++x) {
+                const double* p0 = &tmp[(std::size_t{sy0} * dw + x) * 4];
+                const double* p1 = &tmp[(std::size_t{sy1} * dw + x) * 4];
+                std::uint32_t v = 0;
+                for (int ch = 0; ch < 4; ++ch) {
+                    const double val = p0[ch] * (1.0 - ay) + p1[ch] * ay;
+                    const auto c = static_cast<std::uint32_t>(std::clamp(std::lround(val), 0l, 255l));
+                    v |= c << (ch * 8);
+                }
+                out[std::size_t{y} * dw + x] = v;
+            }
+        }
+    }
+    return out;
+}
+
 std::optional<SlotImage> load_external_image(const std::string& path, Word mode) {
     std::ifstream file(std::filesystem::u8path(path), std::ios::binary);
     std::array<unsigned char, 8> header{};
@@ -665,28 +752,21 @@ void register_graphics_subops(vm::SubopRegistry& r, GraphicsHost& host) {
             c.fail(px.error().code, px.error().message);
             return 0;
         }
-        std::vector<std::uint32_t> out(nw * nh);
-        const auto at = [&](std::int64_t x, std::int64_t y) {
-            x = std::clamp<std::int64_t>(x, 0, info.width - 1), y = std::clamp<std::int64_t>(y, 0, info.height - 1);
-            return (*px)[std::size_t(y) * info.width + std::size_t(x)];
-        };
-        for (std::uint64_t y = 0; y < nh; ++y)
-            for (std::uint64_t x = 0; x < nw; ++x) {
-                const double fx = (double(x) + 0.5) * info.width / double(nw) - 0.5, fy = (double(y) + 0.5) * info.height / double(nh) - 0.5;
-                if (!smooth) {
+        std::vector<std::uint32_t> out;
+        if (smooth) {
+            out = resample_smooth(*px, info.width, info.height, static_cast<std::uint32_t>(nw), static_cast<std::uint32_t>(nh));
+        } else {
+            out.resize(nw * nh);
+            const auto at = [&](std::int64_t x, std::int64_t y) {
+                x = std::clamp<std::int64_t>(x, 0, info.width - 1), y = std::clamp<std::int64_t>(y, 0, info.height - 1);
+                return (*px)[std::size_t(y) * info.width + std::size_t(x)];
+            };
+            for (std::uint64_t y = 0; y < nh; ++y)
+                for (std::uint64_t x = 0; x < nw; ++x) {
+                    const double fx = (double(x) + 0.5) * info.width / double(nw) - 0.5, fy = (double(y) + 0.5) * info.height / double(nh) - 0.5;
                     out[y * nw + x] = at(std::int64_t(fx + 0.5), std::int64_t(fy + 0.5));
-                    continue;
                 }
-                const std::int64_t x0 = std::int64_t(std::floor(fx)), y0 = std::int64_t(std::floor(fy));
-                const double ax = fx - double(x0), ay = fy - double(y0);
-                std::uint32_t v = 0;
-                for (int sh = 0; sh < 32; sh += 8) {
-                    const auto ch = [&](std::int64_t xx, std::int64_t yy) { return double((at(xx, yy) >> sh) & 0xFF); };
-                    const double top = ch(x0, y0) * (1 - ax) + ch(x0 + 1, y0) * ax, bot = ch(x0, y0 + 1) * (1 - ax) + ch(x0 + 1, y0 + 1) * ax;
-                    v |= std::uint32_t(std::lround(top * (1 - ay) + bot * ay)) << sh;
-                }
-                out[y * nw + x] = v;
-            }
+        }
         check(c, d.upload_slot(dst, std::uint32_t(nw), std::uint32_t(nh), info.format, out));
         return 0;
     });
@@ -1201,12 +1281,11 @@ void register_graphics_subops(vm::SubopRegistry& r, GraphicsHost& host) {
         const auto h = std::max(1u, static_cast<unsigned>(std::lround(from->h * scale)));
         const auto x0 = (di.width - std::min(w, di.width)) / 2;
         const auto y0 = (di.height - std::min(h, di.height)) / 2;
+        const std::vector<std::uint32_t> fitted = resample_smooth(from->px, from->w, from->h, w, h);
         std::vector<std::uint32_t> out(std::size_t{di.width} * di.height, 0);
+        const auto copy_w = std::min(w, di.width);
         for (unsigned y = 0; y < h && y + y0 < di.height; ++y)
-            for (unsigned x = 0; x < w && x + x0 < di.width; ++x)
-                out[std::size_t{y + y0} * di.width + x + x0] =
-                    from->px[std::size_t{std::min(from->h - 1, static_cast<unsigned>(y / scale))} * from->w +
-                             std::min(from->w - 1, static_cast<unsigned>(x / scale))];
+            std::copy_n(&fitted[std::size_t{y} * w], copy_w, &out[std::size_t{y + y0} * di.width + x0]);
         check(c, d.upload_slot(dst, di.width, di.height, di.format, out));
         return 0;
     });

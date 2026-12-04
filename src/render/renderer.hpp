@@ -53,7 +53,6 @@ struct RendererOptions {
     const char* driver = nullptr;       // "vulkan", "direct3d12", "metal"; null = SDL's choice
     std::filesystem::path shader_dir;   // optional directory containing obgi.pack
     void* window_scene = nullptr;       // borrowed UIWindowScene, iOS only
-    std::filesystem::path input_log;    // optional bounded iOS input diagnostics
 };
 
 struct InputPress {

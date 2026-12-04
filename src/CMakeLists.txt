@@ -127,7 +127,7 @@ obgi_target_defaults(obgi_runtime)
 
 add_library(obgi_app STATIC api/openbgi.cpp api/probe.cpp)
 target_include_directories(obgi_app PUBLIC "${PROJECT_SOURCE_DIR}/include")
-target_link_libraries(obgi_app PUBLIC obgi_runtime PRIVATE SDL3::SDL3)
+target_link_libraries(obgi_app PUBLIC obgi_runtime PRIVATE SDL3::SDL3 FFmpeg::avutil freetype)
 target_compile_definitions(obgi_app PRIVATE OPENBGI_VERSION="${PROJECT_VERSION}")
 set_target_properties(obgi_app PROPERTIES POSITION_INDEPENDENT_CODE ON)
 obgi_target_defaults(obgi_app)

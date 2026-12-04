@@ -1232,3 +1232,31 @@ TEST_CASE("typing in an edit box does not send game shortcuts" * doctest::test_s
     REQUIRE(edits.size() == 1); CHECK(edits[0] == SDLK_RETURN);
     CHECK((*renderer)->take_presses().empty());
 }
+
+TEST_CASE("91:1C and 90:CA area-average when downscaling smoothly" * doctest::test_suite("gpu")) {
+    RendererOptions options; options.headless = true;
+    auto renderer = Renderer::create(options); REQUIRE(renderer);
+    auto display = Display::create(**renderer, 16, 16); REQUIRE(display);
+    auto& d = **display;
+    std::vector<std::uint32_t> checker(64);
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x)
+            checker[std::size_t(y) * 8 + x] = ((x + y) & 1) ? 0xffffffffu : 0xff000000u;
+    REQUIRE(d.upload_slot(1, 8, 8, SlotFormat::Bgra, checker));
+    REQUIRE(d.create_slot(3, 2, 2, SlotFormat::Bgra));
+    GraphicsHost host{&d, nullptr}; SubopRegistry registry; register_graphics_subops(registry, host);
+    MemProvider provider;
+    // 91:1C (dst=2, src=1, sx=0x4000, sy=0x4000, smooth=1) and 90:CA (dst=3, src=1)
+    provider.set(Asm().i32(2).i32(1).i32(0x4000).i32(0x4000).i32(1).sub(0x91, 0x1c)
+                      .i32(3).i32(1).sub(0x90, 0xca).ret());
+    Vm vm(provider, registry); ThreadConfig cfg; cfg.stack_size = 1024;
+    REQUIRE(vm.spawn(cfg, "test", "downsample")); REQUIRE(vm.run_frame(0));
+    for (Word slot : {Word{2}, Word{3}}) {
+        auto out = d.read_slot(slot); REQUIRE(out); REQUIRE(out->size() == 4);
+        for (std::uint32_t px : *out) {
+            const unsigned r = (px >> 16) & 0xffu;
+            CHECK(r >= 127);
+            CHECK(r <= 128);
+        }
+    }
+}

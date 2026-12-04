@@ -278,7 +278,6 @@ Result<std::unique_ptr<EngineSession>> EngineSession::create(SessionOptions opti
     RendererOptions ro;
     ro.headless = !m.options.window;
     ro.window_scene = m.options.window_scene;
-    ro.input_log = m.options.input_log;
     ro.logical_width = m.options.width; ro.logical_height = m.options.height;
     ro.driver = m.options.driver.empty() ? nullptr : m.options.driver.c_str();
     ro.shader_dir = !m.options.shader_dir.empty()
