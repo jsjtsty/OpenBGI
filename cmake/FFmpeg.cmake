@@ -9,7 +9,7 @@
 # Everything unused is compiled out: start from --disable-everything and enable only the lists below. To
 # support a new format, add its decoder / demuxer / parser names to these cache variables (ffmpeg -decoders,
 # -demuxers and -parsers list the names) and rebuild; nothing else changes.
-set(OBGI_FFMPEG_TAG "n9.0.2" CACHE STRING "FFmpeg release tag to build")
+set(OBGI_FFMPEG_TAG "n9.1" CACHE STRING "FFmpeg release tag to build")
 set(OBGI_FFMPEG_DECODERS
   vorbis flac opus mp1 mp2 mp3 aac
   pcm_s16le pcm_s24le pcm_u8 pcm_f32le adpcm_ms adpcm_ima_wav

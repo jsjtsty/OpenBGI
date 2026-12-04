@@ -19,7 +19,7 @@
 #include "vfs/arc.hpp"
 
 #ifndef OPENBGI_VERSION
-#define OPENBGI_VERSION "0.3.1"
+#define OPENBGI_VERSION "0.3.3"
 #endif
 
 namespace {

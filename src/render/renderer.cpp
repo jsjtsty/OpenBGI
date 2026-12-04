@@ -99,6 +99,7 @@ Renderer::Renderer() : impl_(std::make_unique<Impl>()) {}
 Renderer::~Renderer() = default;
 
 SDL_GPUDevice* Renderer::native_device() const { return impl_->device; }
+SDL_Window* Renderer::native_window() const { return impl_->window; }
 const ShaderPack& Renderer::shaders() const { return impl_->library->pack(); }
 
 const char* Renderer::driver_name() const { return SDL_GetGPUDeviceDriver(impl_->device); }

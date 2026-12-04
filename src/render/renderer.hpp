@@ -13,6 +13,7 @@
 
 struct SDL_GPUDevice;
 struct SDL_GPUTexture;
+struct SDL_Window;
 
 namespace obgi {
 
@@ -78,6 +79,7 @@ class Renderer {
 
     // For compute-side users (render/display): the device and the packed shaders of this renderer.
     SDL_GPUDevice* native_device() const;
+    SDL_Window* native_window() const;
     const ShaderPack& shaders() const;
 
     // An RGBA8 texture compute shaders can write (storage image) and draw() can sample.

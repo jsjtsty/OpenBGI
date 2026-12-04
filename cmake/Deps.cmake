@@ -20,7 +20,7 @@ function(obgi_fetch_sdl3)
   find_package(Git REQUIRED)
   FetchContent_Declare(SDL3
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-    GIT_TAG release-3.4.20
+    GIT_TAG release-3.4.22
     GIT_SHALLOW TRUE
     PATCH_COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
       -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PatchSDL.cmake")
@@ -48,14 +48,14 @@ function(obgi_fetch_glslang)
   set(SKIP_GLSLANG_INSTALL ON CACHE BOOL "" FORCE)
   FetchContent_Declare(glslang
     GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
-    GIT_TAG 16.6.0
+    GIT_TAG 16.7.0
     GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(glslang)
 endfunction()
 
 # D3D12 needs DXIL, which only Microsoft's DXC produces. Prebuilt binaries are downloaded on Windows hosts.
 function(obgi_fetch_dxc)
-  if(NOT WIN32 OR OBGI_DXC)
+  if(NOT WIN32)
     return()
   endif()
   if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "ARM64|arm64|aarch64")
@@ -63,11 +63,16 @@ function(obgi_fetch_dxc)
   else()
     set(arch x64)
   endif()
+  # Older builds cached the downloaded executable in OBGI_DXC.
+  if(OBGI_DXC AND NOT OBGI_DXC STREQUAL "${FETCHCONTENT_BASE_DIR}/dxc-src/bin/${arch}/dxc.exe")
+    return()
+  endif()
   FetchContent_Declare(dxc
-    URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip
+    URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip
+    URL_HASH SHA256=c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   FetchContent_MakeAvailable(dxc)
-  set(OBGI_DXC "${dxc_SOURCE_DIR}/bin/${arch}/dxc.exe" CACHE FILEPATH "dxc compiler used for DXIL output" FORCE)
+  set(OBGI_DXC "${dxc_SOURCE_DIR}/bin/${arch}/dxc.exe" PARENT_SCOPE)
 endfunction()
 
 # obgi_install_shaders(<exe-target> <pack-target> <pack-file>): copies the pack to <exe dir>/shaders/ after each build.
@@ -201,10 +206,11 @@ function(obgi_fetch_freetype)
   set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
   set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
   set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
+  set(FT_DISABLE_HVF ON CACHE BOOL "" FORCE)
   set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
   FetchContent_Declare(freetype
     GIT_REPOSITORY https://github.com/freetype/freetype.git
-    GIT_TAG VER-2-13-3
+    GIT_TAG VER-2-15-0
     GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(freetype)
 endfunction()

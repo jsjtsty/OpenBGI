@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "bindings/system_subops.hpp"
+#include "render/renderer.hpp"
 #include "runtime/session.hpp"
 #include "vm/vm.hpp"
 
@@ -47,15 +48,58 @@ struct SdlQuitGuard {
     }
 };
 
-} // namespace
-
-extern "C" {
-
-int obgi_run(int argc, char** argv, char* error, size_t error_size) {
-    return obgi_run_in_window_scene(argc, argv, error, error_size, nullptr);
+void log_run_error(std::string_view log_file, const std::string& message) {
+    if (log_file.empty()) return;
+    std::ofstream log(path_from_utf8(log_file), std::ios::app);
+    if (log) log << "ERROR: " << message << '\n';
 }
 
-int obgi_run_in_window_scene(int argc, char** argv, char* error, size_t error_size, void* window_scene) {
+#if defined(SDL_PLATFORM_IOS)
+struct IosSession {
+    std::unique_ptr<obgi::EngineSession> session;
+    std::string log_file;
+    obgi_run_completion completion;
+    void* context;
+    long frames_left;
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    std::int64_t next_tick_ms = 0;
+
+    void finish(const std::string& error = {}) {
+        std::unique_ptr<IosSession> owner(this);
+        SDL_SetiOSAnimationCallback(session->renderer().native_window(), 1, nullptr, nullptr);
+        session.reset();
+        SDL_Quit();
+        SDL_SetiOSEventPump(true);
+        if (!error.empty()) log_run_error(log_file, error);
+        completion(context, error.empty() ? nullptr : error.c_str());
+    }
+
+    void frame() {
+        using namespace std::chrono;
+        if (frames_left == 0 || !session->pump_events()) return finish();
+
+        const auto now = duration_cast<milliseconds>(steady_clock::now() - started).count();
+        auto& system = session->system();
+        const bool input_pending = std::any_of(system.input_pending.begin(), system.input_pending.end(),
+                                               [](auto value) { return value != 0; }) || !system.wheel_events.empty();
+        const bool tick_due = now >= next_tick_ms || input_pending;
+        if (!tick_due && !session->wait_for_resources(steady_clock::now())) return;
+
+        const auto status = tick_due ? session->tick(now) : session->resume_resources(now);
+        if (!status) return finish(status.error().message);
+        if (auto shown = session->present(); !shown) return finish(shown.error().message);
+        if (system.quit_requested || *status == obgi::vm::FrameStatus::AllThreadsDead) return finish();
+
+        if (tick_due) {
+            --frames_left;
+            next_tick_ms = session->machine().now_ms + std::max(system.frame_ms, 1u);
+        }
+    }
+};
+#endif
+
+int run_game(int argc, char** argv, char* error, size_t error_size, void* window_scene,
+             obgi_run_completion completion = nullptr, [[maybe_unused]] void* context = nullptr) {
     using namespace obgi;
     copy_error("", error, error_size);
 
@@ -69,10 +113,7 @@ int obgi_run_in_window_scene(int argc, char** argv, char* error, size_t error_si
 
     auto fail_run = [&](const std::string& msg) -> int {
         copy_error(msg, error, error_size);
-        if (!log_file.empty()) {
-            std::ofstream lf(path_from_utf8(log_file), std::ios::app);
-            if (lf) lf << "ERROR: " << msg << "\n";
-        }
+        log_run_error(log_file, msg);
         if (!launcher_mode) std::fprintf(stderr, "obgi_run: %s\n", msg.c_str());
         return 1;
     };
@@ -106,6 +147,11 @@ int obgi_run_in_window_scene(int argc, char** argv, char* error, size_t error_si
     if (launcher_mode && !render_headless && !frames_set) window = true;
     if (window && !frames_set) frames = 0x7FFFFFFF;
     if (game.empty()) return fail_run("missing game directory");
+#if defined(SDL_PLATFORM_IOS)
+    if (completion && !window) return fail_run("the iOS launcher requires a windowed session");
+#else
+    if (completion) return fail_run("the callback-driven launcher is only available on iOS");
+#endif
 
     SDL_SetMainReady();
     SdlQuitGuard sdl_guard{true};
@@ -135,6 +181,22 @@ int obgi_run_in_window_scene(int argc, char** argv, char* error, size_t error_si
         session.reset();
         return fail_run(msg);
     }
+
+#if defined(SDL_PLATFORM_IOS)
+    if (completion) {
+        auto run = std::unique_ptr<IosSession>(new IosSession{
+            std::move(session), log_file, completion, context, frames});
+        // UIKit dispatches native input between display-link callbacks.
+        if (!SDL_SetiOSAnimationCallback(run->session->renderer().native_window(), 1,
+                                         [](void* data) { static_cast<IosSession*>(data)->frame(); }, run.get())) {
+            return fail_run(SDL_GetError());
+        }
+        SDL_SetiOSEventPump(false);
+        sdl_guard.active = false;
+        run.release();
+        return 0;
+    }
+#endif
 
     auto& vm = session->machine();
     auto& system = session->system();
@@ -198,6 +260,27 @@ int obgi_run_in_window_scene(int argc, char** argv, char* error, size_t error_si
 
     session.reset();
     return 0;
+}
+
+} // namespace
+
+extern "C" {
+
+int obgi_run(int argc, char** argv, char* error, size_t error_size) {
+    return run_game(argc, argv, error, error_size, nullptr);
+}
+
+int obgi_run_in_window_scene(int argc, char** argv, char* error, size_t error_size, void* window_scene) {
+    return run_game(argc, argv, error, error_size, window_scene);
+}
+
+int obgi_start_in_window_scene(int argc, char** argv, char* error, size_t error_size,
+                              void* window_scene, obgi_run_completion completion, void* context) {
+    if (!completion) {
+        copy_error("missing session completion callback", error, error_size);
+        return 1;
+    }
+    return run_game(argc, argv, error, error_size, window_scene, completion, context);
 }
 
 } // extern "C"

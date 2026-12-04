@@ -27,6 +27,14 @@ OBGI_API int obgi_run(int argc, char** argv, char* error, size_t error_size);
  * kept alive by the caller for the duration of the session. */
 OBGI_API int obgi_run_in_window_scene(int argc, char** argv, char* error, size_t error_size, void* window_scene);
 
+/* Starts a windowed iOS session driven by UIKit's run loop. Call on the main
+ * thread. On success, completion runs on that thread after the session closes,
+ * with NULL on success or an error message valid for the duration of the call.
+ * A non-zero return reports a startup error in error and never calls completion. */
+typedef void (*obgi_run_completion)(void* context, const char* error);
+OBGI_API int obgi_start_in_window_scene(int argc, char** argv, char* error, size_t error_size,
+                                       void* window_scene, obgi_run_completion completion, void* context);
+
 typedef struct obgi_game_info {
     char id[64];    /* normalized short name, e.g. from system.arc debug.inf or folder name */
     char name[128]; /* display name */
