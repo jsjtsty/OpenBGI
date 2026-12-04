@@ -65,8 +65,6 @@ enum Engine {
               let launcherWindow = scene.windows.first(where: \.isKeyWindow) else {
             return String(localized: "The game could not find the active launcher window.")
         }
-        let launchOrientation = scene.effectiveGeometry.interfaceOrientation.rawValue
-        let launchBounds = launcherWindow.bounds.size
         let launcherMask = AppDelegate.orientationLock
         let launcherInteraction = launcherWindow.isUserInteractionEnabled
         launcherWindow.isUserInteractionEnabled = false
@@ -78,14 +76,6 @@ enum Engine {
         }
         guard await waitForLandscape(in: scene, window: launcherWindow) else {
             return String(localized: "Rotate the device to landscape and try starting the game again.")
-        }
-        let gameBounds = launcherWindow.bounds.size
-        if let file = try? FileHandle(forWritingTo: log) {
-            let line = "[input] launcher orientation=\(launchOrientation) size=\(launchBounds.width)x\(launchBounds.height) " +
-                "game orientation=\(scene.effectiveGeometry.interfaceOrientation.rawValue) size=\(gameBounds.width)x\(gameBounds.height)\n"
-            _ = try? file.seekToEnd()
-            try? file.write(contentsOf: Data(line.utf8))
-            try? file.close()
         }
 
         // Keep the launcher key until SDL makes its window key. Hiding it during
