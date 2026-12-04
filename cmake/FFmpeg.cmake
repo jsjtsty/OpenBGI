@@ -49,7 +49,10 @@ function(obgi_fetch_ffmpeg)
     --disable-avdevice --disable-avfilter
     --enable-avcodec --enable-avformat --enable-avutil --enable-swresample --enable-swscale
     --enable-protocol=file --enable-zlib)
-  find_package(ZLIB REQUIRED)
+  obgi_fetch_zlib_ng()
+  FetchContent_GetProperties(zlib_ng BINARY_DIR OBGI_FF_ZLIB_BUILD)
+  # Use the CMake-built archive for FFmpeg's configure probe and shared-library linkage.
+  list(APPEND args --pkg-config=false)
   set(image_decoders ${OBGI_FFMPEG_DECODERS} bmp png mjpeg gif tiff)
   set(image_demuxers ${OBGI_FFMPEG_DEMUXERS} image2 image_bmp_pipe image_png_pipe image_jpeg_pipe image_gif_pipe image_tiff_pipe)
   list(REMOVE_DUPLICATES image_decoders)
@@ -99,8 +102,7 @@ function(obgi_fetch_ffmpeg)
     if(NOT EXISTS "${vcvars}")
       message(FATAL_ERROR "cannot find ${vcvars_name} under ${vs_root}; the FFmpeg build needs the Visual Studio C++ toolchain")
     endif()
-    # FFmpeg defaults to the static CRT (/MT); the engine links the DLL CRT (/MD)
-    list(APPEND args --extra-cflags=-MD --toolchain=msvc --arch=${ff_arch} --target-os=win64 --x86asmexe=nasm)
+    list(APPEND args --toolchain=msvc --arch=${ff_arch} --target-os=win64 --x86asmexe=nasm)
     set(OBGI_FF_VCVARS "${vcvars}")
     set(OBGI_FF_NASM_DIR "${nasm_dir}")
     set(OBGI_FF_MSYS_BASH "${msys}/usr/bin/bash.exe")
@@ -201,7 +203,8 @@ function(obgi_fetch_ffmpeg)
     DOWNLOAD_COMMAND ""
     UPDATE_COMMAND ""
     CONFIGURE_COMMAND ""
-    BUILD_COMMAND ${build_cmd}
+    BUILD_COMMAND ${build_cmd} "$<TARGET_FILE:zlib-ng>" "$<CONFIG>"
+    DEPENDS zlib-ng
     INSTALL_COMMAND ""
     BUILD_ALWAYS TRUE # incremental: the script only reconfigures when the argument list changed
     BUILD_BYPRODUCTS ${byproducts}
@@ -240,5 +243,5 @@ function(obgi_fetch_ffmpeg)
   set_property(TARGET FFmpeg::avcodec PROPERTY INTERFACE_LINK_LIBRARIES FFmpeg::swresample FFmpeg::avutil)
   set_property(TARGET FFmpeg::swscale PROPERTY INTERFACE_LINK_LIBRARIES FFmpeg::avutil)
   set_property(TARGET FFmpeg::swresample PROPERTY INTERFACE_LINK_LIBRARIES FFmpeg::avutil)
-  set_property(TARGET FFmpeg::avutil PROPERTY INTERFACE_LINK_LIBRARIES ${system_libs} ZLIB::ZLIB)
+  set_property(TARGET FFmpeg::avutil PROPERTY INTERFACE_LINK_LIBRARIES ${system_libs} zlib-ng::zlibstatic)
 endfunction()

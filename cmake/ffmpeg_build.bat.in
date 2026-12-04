@@ -6,5 +6,5 @@ set "PATH=@OBGI_FF_NASM_DIR@;%PATH%"
 set MSYS2_PATH_TYPE=inherit
 set CHERE_INVOKING=1
 set MSYSTEM=MSYS
-"@OBGI_FF_MSYS_BASH@" -l "@CMAKE_BINARY_DIR@/ffmpeg_build.sh"
+"@OBGI_FF_MSYS_BASH@" -l "@CMAKE_BINARY_DIR@/ffmpeg_build.sh" %*
 exit /b %errorlevel%

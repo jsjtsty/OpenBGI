@@ -8,14 +8,39 @@ P() { if command -v cygpath >/dev/null 2>&1; then cygpath -u "$1"; else printf '
 SRC=$(P "@OBGI_FF_SRC@")
 BUILD=$(P "@OBGI_FF_BUILD@")
 PREFIX=$(P "@OBGI_FF_PREFIX@")
+ZLIB_BUILD=$(P "@OBGI_FF_ZLIB_BUILD@")
+# CMake's Xcode generator passes the platform suffix as a literal placeholder.
+ZLIB_ARCHIVE=$1
+XCODE_PLATFORM_PLACEHOLDER='${EFFECTIVE_PLATFORM_NAME}'
+case "$ZLIB_ARCHIVE" in
+    *"$XCODE_PLATFORM_PLACEHOLDER"*)
+        ZLIB_ARCHIVE="${ZLIB_ARCHIVE%%"$XCODE_PLATFORM_PLACEHOLDER"*}${EFFECTIVE_PLATFORM_NAME}${ZLIB_ARCHIVE#*"$XCODE_PLATFORM_PLACEHOLDER"}"
+        ;;
+esac
+ZLIB_ARCHIVE=$(P "$ZLIB_ARCHIVE")
 
-mkdir -p "$BUILD"
+# FFmpeg and zlib-ng must use the same C runtime in MSVC builds.
+if [ "@MSVC@" = "1" ]; then
+    case "$2" in
+        Debug) OBGI_FF_EXTRA_CFLAGS="-MDd" ;;
+        *) OBGI_FF_EXTRA_CFLAGS="-MD" ;;
+    esac
+fi
+mkdir -p "$BUILD/obgi-zlib"
 cd "$BUILD"
+
+# FFmpeg's configure splits compiler flags on whitespace. Use paths relative to its build directory.
+for input in "$ZLIB_BUILD/zlib.h" "$ZLIB_BUILD/zconf.h" "$ZLIB_BUILD/zlib_name_mangling.h" "$ZLIB_ARCHIVE"; do
+    output="obgi-zlib/${input##*/}"
+    if ! cmp -s "$input" "$output"; then cp "$input" "$output"; fi
+done
+OBGI_FF_EXTRA_CFLAGS="${OBGI_FF_EXTRA_CFLAGS:+$OBGI_FF_EXTRA_CFLAGS }-I./obgi-zlib"
+OBGI_FF_EXTRA_LDFLAGS="${OBGI_FF_EXTRA_LDFLAGS:+$OBGI_FF_EXTRA_LDFLAGS }-L./obgi-zlib"
 
 ARGS="@OBGI_FF_ARGS@"
 ARGS=$(printf '%s' "$ARGS" | sed "s#__PREFIX__#$PREFIX#")
 # A new FFmpeg release can change generated configuration even with identical flags.
-CONFIG=$(printf '%s\n%s\n%s' "@OBGI_FFMPEG_TAG@" "$SRC" "$ARGS")
+CONFIG=$(printf '%s\n' "@OBGI_FFMPEG_TAG@" "$SRC" "$ARGS" "$OBGI_FF_EXTRA_CFLAGS" "$OBGI_FF_EXTRA_LDFLAGS" "$(cksum < "$ZLIB_ARCHIVE")")
 if [ ! -f ffbuild/config.mak ] || [ "$(cat .obgi_args 2>/dev/null)" != "$CONFIG" ]; then
     echo "Configuring FFmpeg"
     if [ -f ffbuild/config.mak ]; then make clean >/dev/null 2>&1 || true; fi

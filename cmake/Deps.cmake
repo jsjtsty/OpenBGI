@@ -216,4 +216,25 @@ function(obgi_fetch_freetype)
 endfunction()
 
 
+# FFmpeg uses the zlib API. Prefix the bundled symbols to isolate them from platform zlib.
+function(obgi_fetch_zlib_ng)
+  if(TARGET zlib-ng)
+    return()
+  endif()
+
+  set(BUILD_SHARED_LIBS OFF)
+  set(BUILD_TESTING OFF)
+  set(ZLIB_COMPAT ON)
+  set(ZLIB_SYMBOL_PREFIX obgi_)
+  FetchContent_Declare(zlib_ng
+    GIT_REPOSITORY https://github.com/zlib-ng/zlib-ng.git
+    GIT_TAG 2.3.3
+    GIT_SHALLOW TRUE
+    EXCLUDE_FROM_ALL)
+  FetchContent_MakeAvailable(zlib_ng)
+
+  # FFmpeg's configure probes -lz (z.lib with MSVC).
+  set_target_properties(zlib-ng PROPERTIES OUTPUT_NAME z DEBUG_POSTFIX "" POSITION_INDEPENDENT_CODE ON)
+endfunction()
+
 include("${CMAKE_CURRENT_LIST_DIR}/FFmpeg.cmake")

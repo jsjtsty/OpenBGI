@@ -42,6 +42,7 @@ LIBS=(
     "$B/ffmpeg-install/lib/libswscale.a"
     "$B/ffmpeg-install/lib/libswresample.a"
     "$B/ffmpeg-install/lib/libavutil.a"
+    "$B/ffmpeg-build/obgi-zlib/libz.a"
 )
 FREETYPE_LIB="$(find "$B/_deps/freetype-build/Release-iphoneos" -name 'libfreetype*.a' | head -n 1)"
 [[ -n "$FREETYPE_LIB" ]] || { echo "missing libfreetype.a" >&2; exit 1; }
