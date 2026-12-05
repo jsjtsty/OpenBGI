@@ -651,6 +651,7 @@ std::int64_t start_motion(SystemState& s, Display& display, Ctx& c, Word id, boo
     if (!sp) { c.fail(Errc::Range, "no display object " + std::to_string(id)); return 0; }
     SystemState::Motion m;
     m.object = id;
+    m.owner = c.t.id;
     m.start_ms = c.vm.now_ms;
     m.duration_ms = duration;
     m.fixed_position = fixed_position;
@@ -697,6 +698,35 @@ void wait_for_motion(Ctx& c, std::int64_t duration_ms) {
     wait.until = c.vm.now_ms + duration;
     wait.values = {static_cast<Word>(updates * 1000 / duration), 0};
     c.suspend(std::move(wait), 2);
+}
+
+void wait_for_cancellable_motion(Ctx& c, SystemState& state, Display& display, Word id, std::int64_t duration, bool skip) {
+    wait_for_motion(c, duration);
+    auto& wait = c.t.wait;
+    wait.accepts_notification = [skip](Word message, Word force, Word) {
+        return message == 0 || (message == 1 && (force != 0 || skip));
+    };
+    wait.interrupt = [&state, &display, id, owner = c.t.id](Word message) {
+        const auto motion = std::find_if(state.motions.begin(), state.motions.end(), [id, owner](const auto& m) {
+            return m.object == id && m.owner == owner;
+        });
+        if (motion == state.motions.end()) return;
+        if (auto* sp = display.find_sprite(id); sp && message != 0) {
+            if (!motion->path.empty()) {
+                const auto& end = motion->path.back();
+                sp->script_fixed_move_to(static_cast<std::int32_t>(end[0] * 65536.0), static_cast<std::int32_t>(end[1] * 65536.0));
+            } else if (motion->fixed_position) {
+                sp->script_fixed_move_to(motion->to_x, motion->to_y);
+            } else {
+                sp->script_move_to(motion->to_x, motion->to_y);
+            }
+            sp->depth = motion->to_z;
+            display.set_level(id, static_cast<Word>(motion->to_level));
+            if (motion->to_progress != motion->from_progress)
+                display.set_progress(id, static_cast<Word>(motion->to_progress));
+        }
+        state.motions.erase(motion);
+    };
 }
 
 // Round half away from zero (wait_tween.c: RoundToInt); a non-finite value (a via point with the same x as the start) gives 0.
@@ -906,25 +936,7 @@ void register_plane_subops(vm::SubopRegistry& r, SystemState& state, Display* di
         const bool fixed_pos = std::abs(std::int64_t{raw_x}) >= 0x10000 || std::abs(std::int64_t{raw_y}) >= 0x10000;
         const auto duration = start_motion(*s, *display, c, a[11], true, raw_x, raw_y, static_cast<int>(a[8]), a[7],
                                             static_cast<int>(a[6]), a[4], static_cast<std::int32_t>(a[5]), {}, fixed_pos);
-        if (c.ok()) {
-            wait_for_motion(c, duration);
-            auto& wait = c.t.wait;
-            wait.accepts_notification = [skip = a[1] != 0](Word message, Word b, Word) {
-                return message == 0 || (message == 1 && (b != 0 || skip));
-            };
-            wait.interrupt = [s, display, id = a[11]](Word message) {
-                const auto it = std::find_if(s->motions.begin(), s->motions.end(), [id](const auto& m) { return m.object == id; });
-                if (it == s->motions.end()) return;
-                if (auto* sp = display->find_sprite(id); sp && message != 0) {
-                    if (it->fixed_position) sp->script_fixed_move_to(it->to_x, it->to_y);
-                    else sp->script_move_to(it->to_x, it->to_y);
-                    sp->depth = it->to_z;
-                    display->set_level(id, static_cast<Word>(it->to_level));
-                    if (it->to_progress != it->from_progress) display->set_progress(id, static_cast<Word>(it->to_progress));
-                }
-                s->motions.erase(it);
-            };
-        }
+        if (c.ok()) wait_for_cancellable_motion(c, *s, *display, a[11], duration, a[1] != 0);
         return c.ok() ? vm::StayThread : 0;
     }, 2);
     // 90:20 fade: prio, skip, fps, duration, level, object. 90:22 adds max skip after skip.
@@ -973,7 +985,7 @@ void register_plane_subops(vm::SubopRegistry& r, SystemState& state, Display* di
         if (!c.ok()) return 0;
         const auto actual_duration = start_motion(*s, *display, c, id, true, to_x, to_y, static_cast<int>(a[8]), a[7], static_cast<int>(a[6]), duration,
                                                    static_cast<std::int32_t>(a[5]), std::move(path));
-        if (c.ok()) wait_for_motion(c, actual_duration);
+        if (c.ok()) wait_for_cancellable_motion(c, *s, *display, id, actual_duration, a[1] != 0);
         return c.ok() ? vm::StayThread : 0;
     }, 2);
     // 90:F8-FD: click targets (sysobj/targets.c). F8 clears the list, FA registers a sprite (an error for anything else), FB removes it

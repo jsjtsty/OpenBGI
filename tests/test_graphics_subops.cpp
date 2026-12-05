@@ -1075,6 +1075,75 @@ TEST_CASE("90:28 cancellation releases the thread without completing the motion"
     CHECK(state.motions.empty()); CHECK(sp.script_x() == 0); CHECK(sp.script_y() == 0);
 }
 
+TEST_CASE("90:29 responds to cancellation and forced completion" * doctest::test_suite("gpu")) {
+    RendererOptions options; options.headless = true;
+    auto renderer = Renderer::create(options); REQUIRE(renderer);
+    auto display = Display::create(**renderer, 16, 16); REQUIRE(display);
+    auto& d = **display;
+    constexpr Word object = 0x80000004;
+    auto& sp = d.sprite(object); sp.projected = true; sp.visible = true;
+    SystemState state; state.display = &d;
+    SubopRegistry registry; register_core_subops(registry); register_plane_subops(registry, state, &d);
+    MemProvider provider;
+    provider.set(Asm().i32(object).i32(1).i32(0x100).i32(2).i32(128).i32(0).i32(200)
+                     .i32(20000).i32(250).i32(0).i32(0).i32(0x710).sub(0x90, 0x29).ret());
+    Vm vm(provider, registry); ThreadConfig config; config.stack_size = 1024;
+    constexpr std::int32_t end_x = 0x648000, end_y = -0x324000, end_z = 0x24000;
+    auto thread = vm.spawn(config, "test", "path"); REQUIRE(thread);
+    Ctx memory(vm, **thread);
+    memory.write(0x100, end_x, 4);
+    memory.write(0x104, end_y, 4);
+    memory.write(0x108, end_z, 4);
+    REQUIRE(memory.ok());
+    const Word id = memory.t.id;
+    std::vector<Word> result;
+    vm.trace_completion = [&](const Thread&, std::uint16_t op, const std::vector<Word>& values) {
+        if (op == 0x9029) result = values;
+    };
+    REQUIRE(vm.run_frame(0)); REQUIRE(state.motions.size() == 1);
+    advance_motions(state, d, 7800);
+    const auto x = sp.script_fixed_x(), y = sp.script_fixed_y(), z = sp.depth;
+    const auto level = sp.level(), progress = sp.progress;
+    Thread sender; sender.expr.resize(16); Ctx ctx(vm, sender);
+    const auto* notify = registry.find(0x804c); REQUIRE(notify);
+    const auto send = [&](Word message, Word force) {
+        ctx.push(id); ctx.push(message); ctx.push(force); ctx.push(0);
+        notify->fn(ctx);
+        REQUIRE(ctx.pop() == 1);
+    };
+    SUBCASE("cancel keeps the interpolated state") {
+        send(0, 0);
+        REQUIRE(vm.run_frame(7800));
+        REQUIRE(result.size() == 2); CHECK(result[1] == 0xffffffffu);
+        CHECK(state.motions.empty());
+        advance_motions(state, d, 20000);
+        CHECK(sp.script_fixed_x() == x); CHECK(sp.script_fixed_y() == y); CHECK(sp.depth == z);
+        CHECK(sp.level() == level); CHECK(sp.progress == progress);
+    }
+    SUBCASE("only a forced skip completes a non-skippable path") {
+        send(1, 0);
+        REQUIRE(vm.run_frame(7800)); CHECK(result.empty()); CHECK(state.motions.size() == 1);
+        send(1, 1);
+        REQUIRE(vm.run_frame(7801));
+        REQUIRE(result.size() == 2); CHECK(result[1] == 1);
+        CHECK(state.motions.empty());
+        CHECK(sp.script_fixed_x() == end_x); CHECK(sp.script_fixed_y() == end_y); CHECK(sp.depth == end_z);
+        CHECK(sp.level() == 128); CHECK(sp.progress == 200);
+    }
+    SUBCASE("canceling the old wait leaves a replacement motion running") {
+        auto replacement = vm.spawn(config, "test", "replacement"); REQUIRE(replacement);
+        const Word replacement_id = (*replacement)->id;
+        REQUIRE(vm.run_frame(7800));
+        REQUIRE(state.motions.size() == 1);
+        CHECK(state.motions.front().owner == replacement_id);
+        send(0, 0);
+        REQUIRE(vm.run_frame(7801));
+        REQUIRE(result.size() == 2); CHECK(result[1] == 0xffffffffu);
+        REQUIRE(state.motions.size() == 1);
+        CHECK(state.motions.front().owner == replacement_id);
+    }
+}
+
 TEST_CASE("recreating a window resets its text cursor" * doctest::test_suite("gpu")) {
     RendererOptions options; options.headless = true;
     auto renderer = Renderer::create(options); REQUIRE(renderer);

@@ -43,6 +43,7 @@ struct SystemState : InputState {
         std::int32_t from_x = 0, from_y = 0, to_x = 0, to_y = 0;
         std::int32_t curve = 0;                  // ease curve of the position
         bool fixed_position = false;             // motion endpoints are 16.16 coordinates
+        std::uint32_t owner = 0;                // VM thread waiting for this motion
         std::int32_t from_level = 0, to_level = 0; // the object's alpha (90:32)
         std::int32_t level_curve = 0;
         std::int32_t from_progress = 0, to_progress = 0; // 90:28/29: the object's progress (0..0x100), linearly; equal = untouched
